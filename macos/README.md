@@ -15,6 +15,12 @@ It lives in the menu bar as a small cassette tape, with a window for all your re
 
 Website: [band.je](https://band.je). Source: [github.com/neurendal/bandje](https://github.com/neurendal/bandje). Made by [Neurendal B.V.](https://neurendal.com)
 
+## Three builds
+
+- **Source:** build it yourself (below), free, everything unlocked.
+- **Mac App Store:** the same code, signed by Neurendal, with the free allowance and two one-time purchases.
+- **Notarized build:** a notarized build is sold on [band.je](https://band.je).
+
 ## Requirements
 
 - Apple silicon Mac, macOS 15 or later (summaries need macOS 26 with Apple Intelligence on)

@@ -7,7 +7,8 @@ set -u
 
 cd "$(dirname "$0")/.."
 ALLOWED_DEP="desert-ant-core"
-SOURCES="Bandje ShareExtension Widgets Shared WatchShared BandjeWatch BandjeWatchWidgets"
+# Licensing/Sources: the private license build (Licensing/README.md), absent from the public export.
+SOURCES="Bandje ShareExtension Widgets Shared WatchShared BandjeWatch BandjeWatchWidgets Licensing/Sources"
 APP="build/DerivedData/Build/Products/Debug-iphonesimulator/Bandje.app"
 BIN="$APP/Bandje"
 RESOLVED="Bandje.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"

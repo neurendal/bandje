@@ -1,3 +1,4 @@
+import BandjeKit
 import AudioToolbox
 import AVFoundation
 import Foundation
@@ -14,6 +15,16 @@ final class OutputTests {
     }
 
     deinit { try? FileManager.default.removeItem(at: dir) }
+
+    /// Recording with a folder open in the window: into that library folder, made with marker
+    /// and colour when missing (folders.md 10.4).
+    @Test func newRecordingInFolder() throws {
+        let caf = try OutputLocation.newRecording(title: "T", date: Date(), in: dir, folder: "Lutra", color: .blue)
+        #expect(caf.standardizedFileURL.path == dir.appendingPathComponent("Lutra/T/T.caf").standardizedFileURL.path)
+        #expect(FolderMeta.read(from: dir.appendingPathComponent("Lutra"))?.color == .blue)
+        let top = try OutputLocation.newRecording(title: "U", date: Date(), in: dir)
+        #expect(top.standardizedFileURL.path == dir.appendingPathComponent("U/U.caf").standardizedFileURL.path)
+    }
 
     /// A recording that could not start: its `.caf` goes, and its folder too when only
     /// `.bandje.json` is left; a folder with anything else in it stays.

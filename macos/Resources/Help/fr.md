@@ -62,6 +62,19 @@ Choisissez **Ouvrir Band·je** dans le menu (⌘O). La fenêtre s’ouvre aussi 
 - **Plus** : **Nom et couleur…** (ou cliquez sur le titre sur la cassette) : le nom et la couleur de la cassette, **Nommer les locuteurs…**, **Afficher dans le Finder**, **Supprimer…** (vers la Corbeille).
 - Vous pouvez aussi supprimer un enregistrement depuis la liste : cliquez dessus avec le bouton droit et choisissez **Supprimer…**, ou sélectionnez-le et appuyez sur ⌫. Band·je demande d’abord confirmation.
 
+### Dossiers
+Regroupez vos enregistrements, pour un projet, un client ou un livre.
+
+- **Dossiers › Nouveau dossier…** (⇧⌘N) : donnez un nom et une couleur. La couleur est aussi le tag du dossier dans le Finder.
+- Les dossiers sont en haut de la liste. Cliquez sur un dossier pour l’ouvrir ; le bouton rond de retour en haut (ou ⌘[) revient en arrière. L’enregistrement que vous écoutez reste ouvert.
+- Déplacer : cliquez avec le bouton droit sur un enregistrement, ou utilisez **Plus** à côté, et choisissez **Déplacer vers un dossier**. S’il n’y a pas encore de dossier, **Créer un dossier…** en crée un et y place l’enregistrement. **Accueil**, en haut de ce menu, le sort à nouveau du dossier.
+- Quand un dossier est ouvert, le bouton d’enregistrement de la fenêtre enregistre dans ce dossier. Un enregistrement lancé depuis la barre des menus ou avec le raccourci arrive en haut de la liste.
+- Plusieurs à la fois : ⌘-clic ou ⇧-clic sur des enregistrements (⌘A sélectionne tout), puis clic droit pour **Déplacer vers un dossier** ou **Supprimer les enregistrements…**. En supprimer plusieurs demande deux fois : tapez le mot affiché.
+- Cliquez avec le bouton droit sur un dossier pour **Nom et couleur…**, **Exporter…** (un seul fichier Markdown, PDF ou texte avec tous ses enregistrements, du plus ancien ou du plus récent, avec ou sans résumés) et **Supprimer…**. Un dossier avec des enregistrements demande deux fois : tapez le mot affiché. Le dossier et ses enregistrements vont dans la corbeille.
+- La recherche en haut trouve les enregistrements de tous les dossiers ; dans un dossier, elle cherche seulement dans ce dossier.
+- Les dossiers se synchronisent avec iCloud comme les enregistrements. Mettez aussi Band·je à jour vers la 1.2 sur votre iPhone et votre iPad : les versions plus anciennes n’affichent pas les enregistrements rangés dans un dossier.
+- Vous préférez une liste courte ? Désactivez **Afficher les dossiers dans la liste** dans [Réglages](#settings) › Stockage et ouvrez les dossiers depuis le menu **Dossiers**, aussi dans le menu de la barre des menus.
+
 ## Dictée {#dictation}
 Appuyez sur ⌃⌥⌘D, parlez, et votre texte est dans le presse-papiers. Collez-le avec ⌘V là où se trouve votre curseur : dans une messagerie, un e-mail, un éditeur ou Terminal.
 
@@ -240,6 +253,9 @@ Les résumés nécessitent macOS 26 ou ultérieur avec Apple Intelligence activ�
 
 ### Le raccourci ne fonctionne pas
 Une autre app utilise peut-être la même combinaison. Choisissez-en une autre dans [Réglages](#settings).
+
+### Diagnostics pour l’assistance
+Choisissez **Help › Exporter les diagnostics…** (ou maintenez ⌥ dans le menu de Band·je dans la barre des menus) et enregistrez le fichier pour l’envoyer à l’assistance. Il contient uniquement ce qui s’est passé dans Band·je, vos réglages et des nombres : aucun titre d’enregistrement, aucune transcription, aucun audio. Band·je ne l’envoie jamais lui-même.
 
 ## À propos de Band·je {#about}
 Band·je est créé par Neurendal B.V. aux Pays-Bas.

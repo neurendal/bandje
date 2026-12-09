@@ -58,4 +58,42 @@ struct IntentsTests {
         #expect(active().isEmpty)
         #expect(!RecordingControl.isRecording)
     }
+
+    /// An intent's recording without a Live Activity is thrown away: nothing left, all reset.
+    @MainActor @Test func discardLeavesNothing() async throws {
+        let source = FileManager.default.temporaryDirectory.appending(path: "discard-\(UUID().uuidString).caf")
+        defer { try? FileManager.default.removeItem(at: source) }
+        try Selftest.writeSpeechLike(to: source, seconds: 10)
+        let recorder = Recorder()
+        try await recorder.start(source: FakeMicSource(url: source))
+        let folder = try #require(recorder.folder)
+        try await Task.sleep(for: .milliseconds(300))
+        await recorder.discard()
+        #expect(!recorder.isActive)
+        #expect(recorder.folder == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(!RecordingControl.isRecording)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(LiveRecording.currentActivities().filter { ($0["state"] as? String) == "active" }.isEmpty)
+    }
+
+    /// A Live Activity that is gone (dismissed, ended by the system) is asked for again.
+    @MainActor @Test func lostLiveActivityComesBack() async throws {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let source = FileManager.default.temporaryDirectory.appending(path: "lost-\(UUID().uuidString).caf")
+        defer { try? FileManager.default.removeItem(at: source) }
+        try Selftest.writeSpeechLike(to: source, seconds: 10)
+        let recorder = Recorder()
+        try await recorder.start(source: FakeMicSource(url: source))
+        let folder = try #require(recorder.folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(LiveRecording.shared.hasActivity)
+        for activity in Activity<RecordingAttributes>.activities {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+        #expect(!LiveRecording.shared.hasActivity)
+        recorder.pause()  // any state change syncs
+        #expect(LiveRecording.shared.hasActivity)
+        await recorder.stop()
+    }
 }

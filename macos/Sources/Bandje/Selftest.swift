@@ -97,7 +97,7 @@ enum Selftest {
                     delegate?.openMenuForSnapshot()
                 }
                 return true
-            case "window", "naming", "rename", "share", "welcome", "recorder":
+            case "window", "naming", "rename", "share", "welcome", "recorder", "keys":
                 // `--select <json>`: that recording; `--library <folder>`: the folder the library shows
                 // (default the selftest folder); `--window-size 1280x800`; `--seek <s>`: the player at
                 // that position, so its sentence lights up (website screenshots); `--cue <json>`:
@@ -106,6 +106,9 @@ enum Selftest {
                 Library.shared.root = { library }
                 Library.shared.staging = { nil }
                 Library.shared.isRootKnown = { true }
+                // `--icloud-unreachable -iCloudSync YES -iCloudRecordingsSeen 3`: the notice for
+                // recordings missing from iCloud (a local build has no iCloud container).
+                if CommandLine.arguments.contains("--icloud-unreachable") { ICloudStatus.shared.confirmForSnapshot() }
                 Task {
                     await Library.shared.refresh()
                     // The library's own URL for `--select` (an argument can arrive in another Unicode
@@ -157,6 +160,12 @@ enum Selftest {
                     // ⌘P: with summaries the "What do you want to share?" chooser (specs/share.md).
                     if which == "share" {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NotificationCenter.default.post(name: .bandjePrint, object: nil) }
+                    }
+                    // `keys [--open-folder <name>]`: real key events into the window (↓, ↑, ⌘A), as
+                    // a person types them right after opening the folder; reports what moved.
+                    if which == "keys" {
+                        Task { @MainActor in await keys(folder: value("--open-folder")) }
+                        return
                     }
                     // A timer in the common modes: it also fires while a sheet (Name Speakers) is up.
                     RunLoop.main.add(Timer(timeInterval: 3, repeats: false) { _ in
@@ -318,6 +327,45 @@ enum Selftest {
     }
 
     /// `--selftest-set-input`: switch the macOS default input to another device and back.
+    /// `--selftest-snapshot keys`: posts ↓, ↓, ↑ and ⌘A into the event queue (the path of a real key
+    /// press: local key monitors, menu key equivalents, then the key window's first responder) and writes the
+    /// selection after each, plus the first responder, to last.json.
+    static func keys(folder: String?) async {
+        try? await Task.sleep(for: .seconds(2))
+        if let folder { MainWindow.selftestSelection.openFolder = folder }
+        try? await Task.sleep(for: .seconds(1.5))
+        guard let window = MainWindow.nsWindow else {
+            write(["mode": "selftest-keys", "errors": ["no window"]], to: "last.json")
+            exit(0)
+        }
+        func responder() -> String { window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil" }
+        func press(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = []) {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: window.windowNumber, context: nil, characters: chars,
+                                            charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) {
+                    NSApp.postEvent(e, atStart: false)
+                }
+            }
+        }
+        func state() -> [String: Any] {
+            ["selected": MainWindow.selftestSelection.folder?.lastPathComponent ?? "nil", "picked": MainWindow.selftestSelection.picked.count,
+             "responder": responder()]
+        }
+        var steps: [[String: Any]] = [["step": "start"].merging(state()) { a, _ in a }]
+        let down = String(UnicodeScalar(NSDownArrowFunctionKey)!), up = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        for (name, code, chars, flags) in [("down", UInt16(125), down, NSEvent.ModifierFlags.numericPad.union(.function)),
+                                           ("down", 125, down, NSEvent.ModifierFlags.numericPad.union(.function)),
+                                           ("up", 126, up, NSEvent.ModifierFlags.numericPad.union(.function)),
+                                           ("cmd-a", 0, "a", .command)] {
+            press(code, chars, flags)
+            try? await Task.sleep(for: .milliseconds(400))
+            steps.append(["step": name].merging(state()) { a, _ in a })
+        }
+        write(["mode": "selftest-keys", "level": MainWindow.selftestSelection.openFolder ?? "top", "steps": steps, "errors": [String]()], to: "last.json")
+        exit(0)
+    }
+
     static func setInput() {
         var result: [String: Any] = ["mode": "selftest-set-input", "lidClosed": Recorder.lidClosed()]
         let before = Recorder.defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
@@ -470,9 +518,9 @@ enum Selftest {
         // Without the flag the built-in defaults apply. Cleared again before terminate (which exits the
         // process, so a `defer` would not run).
         if let db = value("--selftest-crosstalk-db").flatMap(Double.init) {
-            UserDefaults.standard.set(db, forKey: "crosstalkDb")
+            Prefs.store.set(db, forKey: "crosstalkDb")
         } else {
-            UserDefaults.standard.removeObject(forKey: "crosstalkDb")
+            Prefs.store.removeObject(forKey: "crosstalkDb")
         }
         result["crosstalkSettings"] = ["overlap": TranscriptWriter.CrosstalkSettings.current.overlap,
                                        "db": TranscriptWriter.CrosstalkSettings.current.db]
@@ -494,8 +542,8 @@ enum Selftest {
         result["loadSeconds"] = await Transcriber.shared.lastLoadSeconds
         result["statusUpdates"] = statusLog.summary
         result["errors"] = errors
-        UserDefaults.standard.removeObject(forKey: "crosstalkDb")
-        UserDefaults.standard.synchronize()
+        Prefs.store.removeObject(forKey: "crosstalkDb")
+        Prefs.store.synchronize()
         write(["state": "done"], to: "state.json")
         write(result, to: "last.json")
         NSApp.terminate(nil)
@@ -560,9 +608,9 @@ enum Selftest {
         // container's preferences domain) for this run only.
         let args = CommandLine.arguments
         let override = args.firstIndex(of: "--selftest-output-dir").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
-        if let override { UserDefaults.standard.set(override, forKey: "outputDir") }
+        if let override { Prefs.store.set(override, forKey: "outputDir") }
         let outDir = OutputLocation.directory
-        if override != nil { UserDefaults.standard.removeObject(forKey: "outputDir") }
+        if override != nil { Prefs.store.removeObject(forKey: "outputDir") }
         result["outputDir"] = outDir.path
         result["outputDirWritable"] = (try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)) != nil
         result["hotkeyStatus"] = Int(Hotkey.register(.record, key: kVK_ANSI_R, modifiers: Hotkey.controlOptionCommand, pressed: {}))
@@ -717,5 +765,112 @@ private func menuPNG(_ view: NSView, dark: Bool) -> Data? {
                  respectFlipped: false, hints: nil)  // draw(in:) alone copies, wiping the panel
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])
+}
+#endif
+
+#if DEBUG
+/// `--selftest-handoff <dir>`: the app runs as normal (menu bar, shortcuts, the handoff to the other
+/// build), for the live two-process tests (`selftest.py handoff`, `folders`). It writes its state to
+/// `<dir>/state.json` five times a second and runs the commands in `<dir>/cmd.json`. Never with the
+/// user's settings: `--selftest-suite` is the settings suite, `--selftest-music-dir` stands in for
+/// ~/Music/Bandje, `--selftest-other-build` is the other build's bundle id (the user's notarized
+/// Band·je may be running), and the app refuses to run as one of the real bundle ids.
+/// Recording is a stand-in (no microphone or system audio), alerts and the folder panel are noted
+/// instead of shown.
+enum HandoffSelftest {
+    static let dir: URL? = arg("--selftest-handoff").map { URL(fileURLWithPath: $0, isDirectory: true) }
+    static var isOn: Bool { dir != nil }
+    static let suiteName: String? = dir == nil ? nil : arg("--selftest-suite")
+    static let musicDirectory: URL? = (dir == nil ? nil : arg("--selftest-music-dir")).map { URL(fileURLWithPath: $0, isDirectory: true) }
+    static let otherBuildID: String? = dir == nil ? nil : arg("--selftest-other-build")
+    /// `--selftest-no-workspace-notifications`: follow the other build by KVO only.
+    static let noWorkspaceNotifications = CommandLine.arguments.contains("--selftest-no-workspace-notifications")
+
+    nonisolated(unsafe) static var alerts: [String] = []
+    nonisolated(unsafe) static var panels: [String] = []
+    nonisolated(unsafe) static var marks = 0
+    /// The notarized build: how often it registered its shortcuts again (`registerShortcutsAgain`).
+    nonisolated(unsafe) static var registeredAgain = 0
+
+    private static func arg(_ flag: String) -> String? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
+    /// The real builds' ids and settings: a test never runs as them or writes there.
+    static let realIDs: Set<String> = ["com.neurendal.bandje", "je.bandje.mac", "KKWHW59YC3.je.bandje.shared"]
+
+    /// Exits (status 3) before anything is read or written when the test would run as a real build,
+    /// with the real settings, or without its own stand-in for ~/Music/Bandje.
+    static func refuseRealIDs() {
+        guard isOn else { return }
+        let me = Bundle.main.bundleIdentifier ?? ""
+        guard !realIDs.contains(me), let suiteName, !realIDs.contains(suiteName), musicDirectory != nil else {
+            NSLog("Bandje selftest: refused (bundle id \(me), suite \(suiteName ?? "none"), music dir \(musicDirectory?.path ?? "none"))")
+            exit(3)
+        }
+    }
+
+    /// Before anything reads the settings: refuse the real ids, then `<dir>/seed.json`
+    /// (`clearStandard`, `standard`, `standardRemove`, `bookmark`, `clearSuite`, `suite`,
+    /// `suiteRemove`) into this test app's own defaults and the test suite. Read once: the file is
+    /// removed, so a second launch keeps what the first one left.
+    static func prepare() {
+        guard let dir else { return }
+        refuseRealIDs()
+        let me = Bundle.main.bundleIdentifier ?? ""
+        let file = dir.appendingPathComponent("seed.json")
+        guard let data = try? Data(contentsOf: file),
+              let seed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        try? FileManager.default.removeItem(at: file)
+        let standard = UserDefaults.standard
+        if seed["clearStandard"] as? Bool == true { standard.removePersistentDomain(forName: me) }
+        for (key, value) in seed["standard"] as? [String: Any] ?? [:] { standard.set(value, forKey: key) }
+        for key in seed["standardRemove"] as? [String] ?? [] { standard.removeObject(forKey: key) }
+        if let path = seed["bookmark"] as? String {
+            let url = URL(fileURLWithPath: path, isDirectory: true)
+            if let bookmark = try? url.bookmarkData(options: .withSecurityScope) {
+                standard.set(bookmark, forKey: "outputBookmark")
+            } else {
+                alerts.append("selftest: no bookmark for \(path)")
+            }
+        }
+        if let suiteName, let suite = UserDefaults(suiteName: suiteName) {
+            if seed["clearSuite"] as? Bool == true { suite.removePersistentDomain(forName: suiteName) }
+            for (key, value) in seed["suite"] as? [String: Any] ?? [:] { suite.set(value, forKey: key) }
+            for key in seed["suiteRemove"] as? [String] ?? [] { suite.removeObject(forKey: key) }
+        }
+    }
+
+    /// A property list as JSON (dates and data as strings).
+    static func json(_ value: Any) -> Any {
+        switch value {
+        case let d as [String: Any]: return d.mapValues(json)
+        case let a as [Any]: return a.map(json)
+        case let date as Date: return ISO8601DateFormatter().string(from: date)
+        case let data as Data: return "<\(data.count) bytes>"
+        default: return value
+        }
+    }
+
+    static func write(_ state: [String: Any]) {
+        guard let dir else { return }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let data = try JSONSerialization.data(withJSONObject: json(state), options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: dir.appendingPathComponent("state.json"), options: .atomic)
+        } catch {
+            NSLog("Bandje selftest: could not write the handoff state: \(error)")
+        }
+    }
+
+    /// The command in `<dir>/cmd.json` when its `seq` is above `after`.
+    static func command(after: Int) -> [String: Any]? {
+        guard let dir, let data = try? Data(contentsOf: dir.appendingPathComponent("cmd.json")),
+              let cmd = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let seq = cmd["seq"] as? Int, seq > after else { return nil }
+        return cmd
+    }
 }
 #endif

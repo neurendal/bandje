@@ -1,5 +1,7 @@
 import AudioToolbox
+import AppKit
 import AVFoundation
+import BandjeKit
 import Foundation
 import Synchronization
 
@@ -284,7 +286,14 @@ enum OutputLocation {
         return FileManager.default.homeDirectoryForCurrentUser
     }
 
-    static var defaultDirectory: URL { realHome.appendingPathComponent("Music/Bandje", isDirectory: true) }
+    static var defaultDirectory: URL {
+        #if DEBUG
+        // `--selftest-handoff`: the live tests' own ~/Music/Bandje (`--selftest-music-dir`), so the
+        // app never touches the user's recordings or templates.
+        if let dir = HandoffSelftest.musicDirectory { return dir }
+        #endif
+        return realHome.appendingPathComponent("Music/Bandje", isDirectory: true)
+    }
 
     /// Folder chosen in Instellingen, kept as a security-scoped bookmark so the
     /// sandbox lets Bandje write there after a restart. Nil: not chosen, or no longer reachable.
@@ -292,23 +301,148 @@ enum OutputLocation {
     #if DEBUG
     /// `--selftest-snapshot menu-open --library <folder>`: the recordings folder the menu shows.
     nonisolated(unsafe) static var snapshotDirectory: URL?
+    /// `--selftest-handoff`: the folder chosen at launch (nil: none, ~/Music/Bandje or `outputDir`).
+    static var selftestChosen: URL? { chosen }
     #endif
     private static let bookmarkKey = "outputBookmark"
+    /// The chosen folder's path, in the shared settings (`Prefs.store`). A bookmark is per build, a
+    /// path is not: the direct build uses it to ask once for access to the same folder.
+    private static let outputPathKey = "outputPath"
+    /// Per build: a shared folder path the user declined in the open panel (`restoreChosen`).
+    private static let declinedKey = "outputPathDeclined"
+    /// Per build (App Store): the first look at the folder after the move into the App Group is done,
+    /// so its own bookmark's path is never published again (`SharedFolderPlan.publishBookmark`).
+    private static let publishedKey = "outputPathPublished"
+
+    /// True when a file can be created (and removed) in `dir`: a real probe, because the POSIX
+    /// permission check does not know the sandbox.
+    static func canWrite(in dir: URL) -> Bool {
+        let probe = dir.appendingPathComponent(".bandje-access-\(UUID().uuidString)")
+        guard FileManager.default.createFile(atPath: probe.path, contents: Data()) else { return false }
+        try? FileManager.default.removeItem(at: probe)
+        return true
+    }
+
+    /// What a build that shares its settings (App Store, direct; design 9.1) does at launch with the
+    /// recordings folder: the shared `outputPath` names the folder, the bookmark is this build's own.
+    enum SharedFolderPlan: Equatable {
+        /// This build's bookmark is the shared folder.
+        case bookmark
+        /// The settings name no folder, this build's bookmark does (chosen in App Store 1.1.0, before
+        /// the path was shared): keep it and write its path into the settings. App Store build only,
+        /// once after the move (`mayPublish`); later, no path means ~/Music/Bandje.
+        case publishBookmark
+        /// ~/Music/Bandje (or nothing chosen): works without asking.
+        case standard
+        /// Another folder than this build's bookmark (or no bookmark): reach it (`restoreChosen`:
+        /// directly when this build may already, else ask once with an open panel on it).
+        case ask(String)
+    }
+
+    static func sharedFolderPlan(sharedPath: String?, bookmarkPath: String?, defaultPath: String,
+                                 mayPublish: Bool) -> SharedFolderPlan {
+        func normal(_ path: String) -> String { URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path }
+        let own = bookmarkPath.map(normal)
+        guard let sharedPath, !sharedPath.isEmpty else { return own != nil && mayPublish ? .publishBookmark : .standard }
+        let shared = normal(sharedPath)
+        if shared == own { return .bookmark }
+        if shared == normal(defaultPath) { return .standard }
+        return .ask(shared)
+    }
+
+    #if APPSTORE
+    /// Asks with the panel on `path` and keeps the answer as this build's bookmark. False when the
+    /// folder stays unreachable (cancelled, or another folder than the one named).
+    private static func allowChosen(_ path: String) -> Bool {
+        let wanted = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = wanted
+        panel.message = tr("folder.allowAccess", "Sta Band·je toe deze map te gebruiken.")
+        #if DEBUG
+        // `--selftest-handoff`: no panel (nobody to click it); noted, answered with Cancel.
+        if HandoffSelftest.isOn {
+            HandoffSelftest.panels.append(wanted.path)
+            return false
+        }
+        #endif
+        // An accessory app is not in front at launch: without this the panel can open behind other windows.
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url,
+              url.standardizedFileURL.path == wanted.path,
+              (try? choose(url)) != nil else { return false }
+        return true
+    }
+    #endif
 
     /// At launch: resolve the bookmark and keep access open for the app's lifetime. Returns false
     /// when a folder was chosen but can't be reached (an external disk that isn't connected, a
     /// deleted folder): recordings then go to ~/Music/Bandje this session; the choice is kept.
+    /// The App Store and direct builds follow the shared `outputPath` (`sharedFolderPlan`). A folder
+    /// named there that this build cannot reach yet: missing here (a disk not connected) counts as
+    /// unreachable; one this build may already use (inside ~/Music) is used without asking;
+    /// otherwise the open panel asks, once: a Cancel is remembered per build (`declinedKey`) until
+    /// the shared path changes, and then this build's own folder (or ~/Music/Bandje) is used quietly.
     @discardableResult
     static func restoreChosen() -> Bool {
-        guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else { return true }
-        var stale = false
-        guard let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, bookmarkDataIsStale: &stale),
-              FileManager.default.fileExists(atPath: url.path),
-              url.startAccessingSecurityScopedResource() else { return false }
-        if stale, let fresh = try? url.bookmarkData(options: .withSecurityScope) {
-            UserDefaults.standard.set(fresh, forKey: bookmarkKey)
+        // The settings first: in the App Store build this does the move into the App Group, which
+        // the plan below depends on, whatever ran before.
+        let shared = Prefs.store
+        var own: URL?
+        if let data = UserDefaults.standard.data(forKey: bookmarkKey) {
+            var stale = false
+            guard let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, bookmarkDataIsStale: &stale),
+                  FileManager.default.fileExists(atPath: url.path),
+                  url.startAccessingSecurityScopedResource() else { return false }
+            if stale, let fresh = try? url.bookmarkData(options: .withSecurityScope) {
+                UserDefaults.standard.set(fresh, forKey: bookmarkKey)
+            }
+            own = url
         }
-        chosen = url
+        #if APPSTORE
+        #if APPSTORE
+        // Once, at the first launch after the move that gets here (a disk not connected then only
+        // delays it): the bookmark resolved, or there is none.
+        let mayPublish = UserDefaults.standard.bool(forKey: Prefs.movedKey) && !UserDefaults.standard.bool(forKey: publishedKey)
+        if mayPublish { UserDefaults.standard.set(true, forKey: publishedKey) }
+        #else
+        let mayPublish = false
+        #endif
+        switch sharedFolderPlan(sharedPath: shared.string(forKey: outputPathKey), bookmarkPath: own?.path,
+                                defaultPath: defaultDirectory.path, mayPublish: mayPublish) {
+        case .bookmark:
+            break
+        case .publishBookmark:
+            if let own { shared.set(own.path, forKey: outputPathKey) }
+        case .standard:
+            own?.stopAccessingSecurityScopedResource()
+            return true
+        case .ask(let path):
+            let files = FileManager.default
+            guard files.fileExists(atPath: path) else {
+                own?.stopAccessingSecurityScopedResource()
+                return false
+            }
+            if canWrite(in: URL(fileURLWithPath: path, isDirectory: true)) {
+                own?.stopAccessingSecurityScopedResource()
+                chosen = URL(fileURLWithPath: path, isDirectory: true)
+                return true
+            }
+            if UserDefaults.standard.string(forKey: declinedKey) != path {
+                if allowChosen(path) {
+                    UserDefaults.standard.removeObject(forKey: declinedKey)
+                    own?.stopAccessingSecurityScopedResource()
+                    return true
+                }
+                UserDefaults.standard.set(path, forKey: declinedKey)
+            }
+            // Declined (now or at an earlier launch): this build's own folder, else ~/Music/Bandje.
+        }
+        #endif
+        chosen = own
         return true
     }
 
@@ -318,11 +452,15 @@ enum OutputLocation {
         chosen = nil
         guard let url else {
             UserDefaults.standard.removeObject(forKey: bookmarkKey)
+            // Explicitly ~/Music/Bandje (not removed): the other build follows it instead of
+            // taking an absent path for "not shared yet".
+            Prefs.store.set(defaultDirectory.path, forKey: outputPathKey)
             return
         }
         let data = try url.bookmarkData(options: .withSecurityScope)
         UserDefaults.standard.set(data, forKey: bookmarkKey)
-        UserDefaults.standard.removeObject(forKey: "outputDir")
+        Prefs.store.set(url.path, forKey: outputPathKey)
+        Prefs.store.removeObject(forKey: "outputDir")
         _ = url.startAccessingSecurityScopedResource()
         chosen = url
     }
@@ -359,7 +497,7 @@ enum OutputLocation {
     /// recordings from when turned on, and copies them to when turned off.
     static var localDirectory: URL {
         if let chosen { return chosen }
-        guard let custom = UserDefaults.standard.string(forKey: "outputDir"), !custom.isEmpty else { return defaultDirectory }
+        guard let custom = Prefs.store.string(forKey: "outputDir"), !custom.isEmpty else { return defaultDirectory }
         return resolve(custom, home: realHome)
     }
 
@@ -369,14 +507,53 @@ enum OutputLocation {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
-    /// The recording folders in `dir`: subfolders that are not hidden and not reserved (Templates…).
+    /// The recording folders in `dir`: subfolders that are not hidden, not reserved (Templates…) and
+    /// not a library folder (`.bandje-folder.json`, ../specs/folders.md).
     static func recordingFolders(in dir: URL) -> [URL] {
         let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey],
                                                                   options: .skipsHiddenFiles)) ?? []
         return items.filter {
             (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && !reserved.contains($0.lastPathComponent.lowercased())
+                && !FolderMeta.isFolder($0)
         }
         .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    /// The library folders in `dir` (one level: never inside a folder). Only directories Bandje
+    /// marked: a directory made by hand is never treated as a folder.
+    static func folderDirectories(in dir: URL) -> [URL] {
+        LibraryFolders.directories(in: dir)
+            .filter { LibraryFolders.classify($0, isRecording: { _ in false }) == .folder }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    /// Every recording folder in `dir`, at the top and inside the library folders.
+    static func allRecordingFolders(in dir: URL) -> [URL] {
+        recordingFolders(in: dir) + folderDirectories(in: dir).flatMap { recordingFolders(in: $0) }
+    }
+
+    /// The library folder a recording folder is in, or nil at the top.
+    static func folderName(of recording: URL) -> String? {
+        let parent = recording.deletingLastPathComponent()
+        return FolderMeta.isFolder(parent) ? parent.lastPathComponent : nil
+    }
+
+    /// `root/name` as a library folder: the existing one, or made with `color`. When a recording
+    /// has that name, `name 2` (the same one every time: `LibraryFolders.destination`).
+    static func ensureFolder(named name: String, color: FolderColor, in root: URL) throws -> URL {
+        let place = LibraryFolders.destination(named: name, in: root)
+        if place.exists { return place.url }
+        return try LibraryFolders.create(named: place.url.lastPathComponent, color: color, in: root)
+    }
+
+    /// Sets the Finder tag of every folder whose tag and marker disagree (a colour set on the iPhone).
+    static func syncFinderTags(in roots: [URL]) {
+        for root in roots {
+            for dir in folderDirectories(in: root) {
+                let color = FolderMeta.read(from: dir)?.color ?? FolderColor.none
+                if FinderTag.color(of: dir) != color { try? FinderTag.apply(color, to: dir) }
+            }
+        }
     }
 
     /// Files in `dir` and in its subfolders one level down: since M7 each recording has its own
@@ -387,7 +564,12 @@ enum OutputLocation {
                                                     options: .skipsHiddenFiles) else { return [] }
         var out: [URL] = []
         for item in top {
-            if (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            if FolderMeta.isFolder(item) {
+                // A library folder: the files of its recordings.
+                for recording in recordingFolders(in: item) {
+                    out += (try? fm.contentsOfDirectory(at: recording, includingPropertiesForKeys: keys, options: .skipsHiddenFiles)) ?? []
+                }
+            } else if (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
                 out += (try? fm.contentsOfDirectory(at: item, includingPropertiesForKeys: keys, options: .skipsHiddenFiles)) ?? []
             } else {
                 out.append(item)
@@ -522,8 +704,10 @@ enum OutputLocation {
     static func importFolder(for url: URL, in dir: URL) -> (folder: URL, audio: URL) {
         let fm = FileManager.default
         let parent = url.deletingLastPathComponent()
-        if parent.deletingLastPathComponent().standardizedFileURL == dir.standardizedFileURL,
-           parent.lastPathComponent == url.deletingPathExtension().lastPathComponent {
+        let grandparent = parent.deletingLastPathComponent()
+        let inRoot = grandparent.standardizedFileURL == dir.standardizedFileURL
+            || (FolderMeta.isFolder(grandparent) && grandparent.deletingLastPathComponent().standardizedFileURL == dir.standardizedFileURL)
+        if inRoot, parent.lastPathComponent == url.deletingPathExtension().lastPathComponent {
             return (parent, url)
         }
         var base = url.deletingPathExtension().lastPathComponent
@@ -632,7 +816,10 @@ enum OutputLocation {
 
     /// Creates `<dir>/<title>/` with `.bandje.json` (`recording: true`) for a new recording and
     /// returns the `.caf` to write into.
-    static func newRecording(title: String, date: Date, in dir: URL) throws -> URL {
+    /// `folder`: inside that library folder of `dir`, made (with marker and `color`) when missing
+    /// (folders.md 10.4).
+    static func newRecording(title: String, date: Date, in root: URL, folder: String? = nil, color: FolderColor = .none) throws -> URL {
+        let dir = try folder.map { try ensureFolder(named: $0, color: color, in: root) } ?? root
         let name = uniqueName(safeName(title), in: dir)
         let folder = dir.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

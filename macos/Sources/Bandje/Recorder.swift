@@ -585,8 +585,8 @@ final class Recorder {
 
     /// UID of the microphone chosen in the menu (nil = system default). `defaults` key `micUID`.
     static var chosenMicUID: String? {
-        get { UserDefaults.standard.string(forKey: "micUID") }
-        set { UserDefaults.standard.set(newValue, forKey: "micUID") }
+        get { Prefs.store.string(forKey: "micUID") }
+        set { Prefs.store.set(newValue, forKey: "micUID") }
     }
 
     /// Makes `device` the macOS default input, for every app (calls included).

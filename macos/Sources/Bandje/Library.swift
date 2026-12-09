@@ -1,4 +1,5 @@
 import AVFoundation
+import BandjeKit
 import Foundation
 import Observation
 
@@ -16,6 +17,8 @@ struct Recording: Identifiable, Hashable {
     var color: TapeColor = .red
     /// Seconds marked with the flag while recording (iPhone).
     var markers: [Double] = []
+    /// The library folder it is in (`<root>/<folderName>/<title>/`), nil at the top (../specs/folders.md).
+    var folderName: String? = nil
     var id: URL { folder }
 }
 
@@ -26,6 +29,8 @@ final class Library {
     static let shared = Library()
 
     private(set) var recordings: [Recording] = []
+    /// The library folders, A–Z, merged by name across the staging folder and the recordings folder.
+    private(set) var folders: [LibraryFolder] = []
     /// Transcript text (words and speaker names) per recording folder, for search.
     private(set) var searchTexts: [URL: String] = [:]
     /// The start of each transcript, for the list.
@@ -42,6 +47,9 @@ final class Library {
     @ObservationIgnored private var refreshes = 0
     /// True while a job writes into that folder (transcription, summary): no rename or delete then.
     @ObservationIgnored var isBusy: (URL) -> Bool = { _ in false }
+    /// The recording being made now (its folder), if any: its library folder can't be renamed or
+    /// deleted meanwhile (folders.md 10.4).
+    @ObservationIgnored var runningRecording: () -> URL? = { nil }
     /// The local staging folder (sync on): finished recordings that could not move into iCloud yet
     /// stay there and are shown from there (owner, 2026-11-09) until `ICloudSync.flushStaging`
     /// moves them. Nil: none (tests, the selftest's own folder).
@@ -49,6 +57,19 @@ final class Library {
 
     struct BusyError: LocalizedError {
         var errorDescription: String? { tr("window.busy", "Wacht tot de transcriptie of samenvatting van deze opname klaar is.") }
+    }
+
+    struct RecordingInFolderError: LocalizedError {
+        var errorDescription: String? { tr("folder.busyRecording", "Er wordt in deze map opgenomen. Stop de opname eerst.") }
+    }
+
+    /// Whether `recording` (a recording's folder) is inside one of `directories`, or in a library
+    /// folder of the same name in another root (the staging folder while sync is on).
+    nonisolated static func holdsRecording(_ directories: [URL], recording: URL?) -> Bool {
+        guard let parent = recording?.deletingLastPathComponent().standardizedFileURL else { return false }
+        if directories.contains(where: { $0.standardizedFileURL.path == parent.path }) { return true }
+        guard let name = OutputLocation.folderName(of: recording!)?.lowercased() else { return false }
+        return directories.contains { $0.lastPathComponent.lowercased() == name }
     }
 
     /// The recordings folder (local, or iCloud once it answered).
@@ -84,10 +105,24 @@ final class Library {
         refreshes += 1
         let mine = refreshes
         let dir = root(), staging = staging()
-        let found = await Task.detached(priority: .userInitiated) { Library.scan(dir, staging: staging) }.value
+        let (found, folders) = await Task.detached(priority: .userInitiated) {
+            let roots = [staging, dir].compactMap { $0 }
+            OutputLocation.syncFinderTags(in: roots)
+            return (Library.scan(dir, staging: staging), LibraryFolders.folders(in: roots))
+        }.value
         guard mine == refreshes else { return }  // a newer refresh is on its way
         recordings = found
+        self.folders = folders
+        if !hasLoaded {
+            appLog.notice(DiagnosticsReport.libraryLine(found, folders: folders.count, documents: ICloudSync.documents) + " (first look)")
+        }
         hasLoaded = true
+        // How many recordings iCloud holds (a count, no names), for when it goes missing. Only a
+        // positive count is kept: right after launch iCloud may not have listed everything yet.
+        if ICloudSync.isActive, ICloudSync.isReachableNow, !ICloudStatus.shared.unreachable, let documents = ICloudSync.documents {
+            let inCloud = ICloudSync.cloudCount(found.map(\.folder), in: documents)
+            if inCloud > 0 { Prefs.store.set(inCloud, forKey: ICloudSync.seenKey) }
+        }
         makeCovers()
         backfill(found)
         let (texts, previews) = await Task.detached(priority: .utility) { Library.texts(found) }.value
@@ -174,7 +209,7 @@ final class Library {
     /// first: a folder that moves into iCloud during the scan is missed once, never shown twice;
     /// the move's refresh brings it back. The length: `duration(audio:meta:transcript:)`.
     nonisolated static func scan(_ dir: URL, staging: URL? = nil) -> [Recording] {
-        let folders = OutputLocation.recordingFolders(in: dir)
+        let folders = OutputLocation.allRecordingFolders(in: dir)
         let pending = staging.map { ICloudSync.flushStagingPlan(staging: $0) } ?? []
         return (folders + pending).compactMap(recording(in:)).sorted { $0.date > $1.date }
     }
@@ -186,7 +221,8 @@ final class Library {
         let meta = RecordingMeta.read(from: folder)
         return Recording(folder: folder, audio: audio, date: OutputLocation.recordingDate(folder.appendingPathComponent("\(folder.lastPathComponent).json")),
                          duration: duration(audio: audio, meta: meta, transcript: transcript), transcript: transcript,
-                         color: TapeColor(meta?.color), markers: meta?.markers ?? [])
+                         color: TapeColor(meta?.color), markers: meta?.markers ?? [],
+                         folderName: OutputLocation.folderName(of: folder))
     }
 
     /// `<folder>/<title>.json` when the recording has been transcribed.
@@ -264,11 +300,22 @@ final class Library {
                         : date.formatted(style.day().month(.wide).year())
     }
 
-    /// Recordings whose title or transcript contains `query` (all when it is empty).
-    func search(_ query: String) -> [Recording] {
+    /// Recordings whose title or transcript contains `query` (all when it is empty), everywhere
+    /// (`inFolder` nil) or in one library folder.
+    func search(_ query: String, inFolder folder: String? = nil) -> [Recording] {
+        Self.search(recordings, texts: searchTexts, query: query, inFolder: folder)
+    }
+
+    nonisolated static func search(_ recordings: [Recording], texts: [URL: String], query: String, inFolder folder: String?) -> [Recording] {
+        let scoped = folder.map { name in recordings.filter { $0.folderName?.lowercased() == name.lowercased() } } ?? recordings
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return recordings }
-        return recordings.filter { $0.title.localizedStandardContains(q) || (searchTexts[$0.folder]?.localizedStandardContains(q) ?? false) }
+        guard !q.isEmpty else { return scoped }
+        return scoped.filter { $0.title.localizedStandardContains(q) || (texts[$0.folder]?.localizedStandardContains(q) ?? false) }
+    }
+
+    /// The recordings in the folder `name` (case-insensitive), or at the top for nil.
+    func recordings(inFolder name: String?) -> [Recording] {
+        recordings.filter { $0.folderName?.lowercased() == name?.lowercased() }
     }
 
     func preview(for recording: Recording) -> String? { previews[recording.folder] }
@@ -314,7 +361,7 @@ final class Library {
         do {
             try renameFiles(in: folder, from: old, to: new)
         } catch {
-            NSLog("Bandje: folder moved, but renaming its files failed: \(error.localizedDescription)")
+            appLog.error("library: folder moved, but renaming its files failed: \(Diagnostics.code(error))")
         }
     }
 
@@ -377,6 +424,128 @@ final class Library {
     func delete(_ recording: Recording) async throws {
         guard !isBusy(recording.folder) else { throw BusyError() }
         try FileManager.default.trashItem(at: recording.folder, resultingItemURL: nil)
+        appLog.notice("library: 1 recording to the Trash")
+        await refresh()
+    }
+
+    // MARK: Library folders (../specs/folders.md)
+
+    /// Where folders can be: the staging folder (sync on, recordings not in iCloud yet) and the
+    /// recordings folder.
+    private var roots: [URL] { [staging(), root()].compactMap { $0 } }
+
+    /// A safe folder name no root uses yet (no folder, no recording): `name`, `name 2`…
+    nonisolated static func newFolderName(_ name: String, roots: [URL]) -> String {
+        let base = OutputLocation.safeName(name)
+        var candidate = base, n = 2
+        while roots.contains(where: { OutputLocation.uniqueName(candidate, in: $0) != candidate }) {
+            candidate = "\(base) \(n)"
+            n += 1
+        }
+        return candidate
+    }
+
+    /// Moves a recording into the folder `name` of its own `root` (made there when missing), or to
+    /// the top of `root`. A taken name gets " 2"; the files follow the new name. Returns the new folder.
+    nonisolated static func moveRecording(_ folder: URL, toFolder name: String?, color: FolderColor, root: URL) throws -> URL {
+        let targetDir = try name.map { try OutputLocation.ensureFolder(named: $0, color: color, in: root) } ?? root
+        guard folder.deletingLastPathComponent().standardizedFileURL != targetDir.standardizedFileURL else { return folder }
+        let old = folder.lastPathComponent
+        let newName = OutputLocation.uniqueName(old, in: targetDir)
+        let target = targetDir.appendingPathComponent(newName, isDirectory: true)
+        try Files.move(folder, to: target)
+        renameFilesAfterMove(in: target, from: old, to: newName)
+        return target
+    }
+
+    /// Renames a library folder directory (to a free name, or a change in case) and sets its colour,
+    /// in the marker and as Finder tag.
+    nonisolated static func renameLibraryFolder(_ dir: URL, to name: String, color: FolderColor) throws -> URL {
+        let parent = dir.deletingLastPathComponent()
+        var target = dir
+        if name != dir.lastPathComponent {
+            target = parent.appendingPathComponent(name, isDirectory: true)
+            if name.lowercased() == dir.lastPathComponent.lowercased() {
+                let temp = parent.appendingPathComponent(".rename-\(UUID().uuidString)", isDirectory: true)
+                try Files.move(dir, to: temp)
+                do { try Files.move(temp, to: target) } catch {
+                    try? Files.move(temp, to: dir)  // never leave it hidden
+                    throw error
+                }
+            } else {
+                try Files.move(dir, to: target)
+            }
+        }
+        try FolderMeta(color: color).write(to: target)
+        try? FinderTag.apply(color, to: target)
+        return target
+    }
+
+    /// Where the open recording `open` is after its folder (`directories`, its old places) was renamed
+    /// to `name`; nil when it is not in that folder.
+    nonisolated static func followFolderRename(open: URL, directories: [URL], to name: String) -> URL? {
+        let parent = open.deletingLastPathComponent().standardizedFileURL
+        guard directories.contains(where: { $0.standardizedFileURL == parent }) else { return nil }
+        return parent.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true)
+            .appendingPathComponent(open.lastPathComponent, isDirectory: true)
+    }
+
+    /// A new folder in the recordings folder (iCloud when syncing), with a name no root uses yet.
+    @discardableResult
+    func createFolder(name: String, color: FolderColor) async throws -> LibraryFolder {
+        let unique = Self.newFolderName(name, roots: roots)
+        let dir = try LibraryFolders.create(named: unique, color: color, in: root())
+        await refresh()
+        return folders.first { $0.name == unique } ?? LibraryFolder(name: unique, directories: [dir], color: color)
+    }
+
+    /// Moves a recording into the folder `name` (nil: out of its folder), within its own root.
+    /// Refused while a job writes into it.
+    @discardableResult
+    func move(_ recording: Recording, toFolder name: String?) async throws -> Recording {
+        guard !isBusy(recording.folder) else { throw BusyError() }
+        guard recording.folderName?.lowercased() != name?.lowercased() else { return recording }
+        let parent = recording.folder.deletingLastPathComponent()
+        let root = FolderMeta.isFolder(parent) ? parent.deletingLastPathComponent() : parent
+        let color = folders.first { $0.name.lowercased() == name?.lowercased() }?.color ?? FolderColor.none
+        let folder = try await Task.detached { try Library.moveRecording(recording.folder, toFolder: name, color: color, root: root) }.value
+        if folder.lastPathComponent != recording.title { ownChanges.insert(folder.standardizedFileURL.path) }
+        await refresh()
+        return recordings.first { $0.folder.standardizedFileURL == folder.standardizedFileURL }
+            ?? Recording(folder: folder, audio: Library.audioFile(in: folder), date: recording.date, duration: recording.duration,
+                         folderName: OutputLocation.folderName(of: folder))
+    }
+
+    /// Renames a folder (in every root) and sets its colour. Refused while a job writes into one of
+    /// its recordings.
+    @discardableResult
+    func renameFolder(_ folder: LibraryFolder, to name: String, color: FolderColor) async throws -> String {
+        guard !recordings(inFolder: folder.name).contains(where: { isBusy($0.folder) }) else { throw BusyError() }
+        guard !Self.holdsRecording(folder.directories, recording: runningRecording()) else { throw RecordingInFolderError() }
+        let wanted = OutputLocation.safeName(name)
+        let newName = wanted.lowercased() == folder.name.lowercased() ? wanted : Self.newFolderName(wanted, roots: roots)
+        let dirs = folder.directories
+        let colors = Dictionary(dirs.map { ($0, FolderMeta.read(from: $0)?.color ?? FolderColor.none) }, uniquingKeysWith: { a, _ in a })
+        // All places or none (`LibraryFolders.renameAll`): a half rename would show two folders.
+        try await Task.detached {
+            _ = try LibraryFolders.renameAll(dirs, rename: { try Library.renameLibraryFolder($0, to: newName, color: color) },
+                                             restore: { renamed, original in
+                _ = try Library.renameLibraryFolder(renamed, to: original.lastPathComponent,
+                                                    color: colors[original] ?? FolderColor.none)
+            })
+        }.value
+        await refresh()
+        return newName
+    }
+
+    /// Moves a folder with its recordings to the Trash (as a recording's delete on the Mac).
+    /// Refused while a job writes into one of its recordings.
+    func deleteFolder(_ folder: LibraryFolder) async throws {
+        guard !recordings(inFolder: folder.name).contains(where: { isBusy($0.folder) }) else { throw BusyError() }
+        guard !Self.holdsRecording(folder.directories, recording: runningRecording()) else { throw RecordingInFolderError() }
+        let inside = recordings(inFolder: folder.name).count
+        for dir in folder.directories { try FileManager.default.trashItem(at: dir, resultingItemURL: nil) }
+        appLog.notice("library: a folder with \(inside) recordings to the Trash")
         await refresh()
     }
 }

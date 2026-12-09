@@ -11,6 +11,8 @@ final class Activity {
     var isRecording = false
     /// The recording in progress: its name and start (the row at the top of the list).
     var recordingTitle: String?
+    /// The library folder the running recording goes into; nil: the top (folders.md 10.4).
+    var recordingFolder: String?
     var recordingStarted: Date?
     /// Flags set in the recording in progress (the record screen shows how many).
     var recordingMarkers = 0
@@ -52,7 +54,8 @@ final class Activity {
         return try await work()
     }
 
-    @ObservationIgnored var toggleRecording: () -> Void = {}
+    /// Starts a recording (into that library folder, folders.md 10.4) or stops the running one.
+    @ObservationIgnored var toggleRecording: (_ intoFolder: String?) -> Void = { _ in }
     /// Markeer dit moment in the recording in progress.
     @ObservationIgnored var mark: () -> Void = {}
     @ObservationIgnored var transcribe: (URL) -> Void = { _ in }
@@ -70,6 +73,10 @@ final class Activity {
 enum MainWindow {
     private static var window: NSWindow?
     private static let selection = Selection()
+    #if DEBUG
+    /// The selftest's key-event check reads and sets it.
+    static var selftestSelection: Selection { selection }
+    #endif
 
     @Observable final class Selection {
         var folder: URL?
@@ -79,6 +86,71 @@ enum MainWindow {
         var tab: String?
         /// The record screen (running tape) instead of a recording, while one is being made.
         var showsRecorder = false
+        /// The library folder the list shows (../specs/folders.md 4); nil: the top.
+        var openFolder: String? {
+            // Another level: nothing of the one left behind stays picked (folders.md 10.6).
+            didSet {
+                if oldValue?.lowercased() != openFolder?.lowercased(), !followingRename {
+                    picked = []
+                    pickAnchor = nil
+                    levelID += 1
+                }
+            }
+        }
+        /// Changes with each new level (a folder opened, back to the top); the list slides on it.
+        /// Not on a rename of the open folder: that is the same level.
+        private(set) var levelID = 0
+        /// The open folder's old name while a rename of it runs: meanwhile its old name is gone
+        /// from the library without the folder being gone.
+        var renaming: String?
+        private var followingRename = false
+
+        /// The open folder renamed here: the same level under its new name.
+        func followRename(to name: String) {
+            followingRename = true
+            openFolder = name
+            followingRename = false
+            renaming = nil
+        }
+
+        /// The list shows the folder of `folder` (chosen in the menu, Recent Recordings, at opening),
+        /// except right after Move to Folder (folders.md 10.3) and while searching (results span
+        /// folders). The Move to Folder mark is used up either way.
+        func showInList(_ folder: URL?, searching: Bool) {
+            let follow = justMoved != folder
+            justMoved = nil
+            guard let folder, !searching else { return }
+            let name = Self.listFolder(showing: folder, open: openFolder, follow: follow)
+            if openFolder?.lowercased() != name?.lowercased() { openFolder = name }
+        }
+        /// The open recording's new place after Move to Folder: the list does not follow it there
+        /// (folders.md 10.3). Cleared once the list has seen it.
+        var justMoved: URL?
+        /// Folder sheets and the two-step delete (`FolderActionsHost`).
+        var creatingFolder = false
+        var moveAfterCreate: [Recording] = []
+        /// Several recordings picked in the list (⌘-click, ⇧-click, ⌘A; folders.md 10.6). The open
+        /// one (`folder`) is the last one clicked. Empty or one: the usual single selection.
+        var picked: Set<URL> = []
+        var pickAnchor: URL?
+        /// Deleting several: step 1 (`deletingMany`), then the typed word (`confirmingMany`).
+        var deletingMany: [Recording] = []
+        var confirmingMany: [Recording] = []
+        var editingFolder: LibraryFolder?
+        var deletingFolder: LibraryFolder?
+        var confirmingFolder: LibraryFolder?
+        var exportingFolder: LibraryFolder?
+        var typedWord = ""
+        var folderError: String?
+    }
+
+    /// Nothing in `window` has the keyboard: no first responder, or the window's own SwiftUI host
+    /// (where it goes after a click on a row) or the list's own focus.
+    static func keyboardIsFree(in window: NSWindow) -> Bool {
+        guard let responder = window.firstResponder, responder !== window else { return true }
+        if responder is NSText || responder is NSControl { return false }
+        if let view = responder as? NSView, view === window.contentView { return true }
+        return String(describing: type(of: responder)).hasPrefix("NSHostingView")
     }
 
     static var isOpen: Bool { window?.isVisible == true }
@@ -138,6 +210,18 @@ enum MainWindow {
                         guard pressed == Shortcut.mark, let window, number == window.windowNumber,
                               window.attachedSheet == nil else { return false }
                         NotificationCenter.default.post(name: .bandjeAddMarker, object: nil)
+                        return true
+                    }
+                    if handled { return nil }
+                }
+                // ↑, ↓ and ⌘A for the recordings list, unless something else has the keyboard (a
+                // text field, the transcript's text, a control reached with Tab).
+                if let listKey = ListKey(keyCode: event.keyCode, modifiers: event.modifierFlags) {
+                    let number = event.windowNumber
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard let window, number == window.windowNumber, window.attachedSheet == nil,
+                              Self.keyboardIsFree(in: window) else { return false }
+                        NotificationCenter.default.post(name: .bandjeListKey, object: listKey.rawValue)
                         return true
                     }
                     if handled { return nil }
@@ -252,7 +336,24 @@ enum PlayerKey: Equatable {
     }
 }
 
+/// The keys of the recordings list: ↑ and ↓ move the selection, ⌘A picks every recording shown.
+/// The window keeps no first responder (space plays), so they come through its key monitor.
+enum ListKey: String, Equatable {
+    case up, down, all
+
+    init?(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) {
+        let mods = modifiers.intersection([.command, .option, .control, .shift])
+        switch (keyCode, mods) {
+        case (126, []): self = .up
+        case (125, []): self = .down
+        case (0, .command): self = .all
+        default: return nil
+        }
+    }
+}
+
 extension Notification.Name {
+    static let bandjeListKey = Notification.Name("bandjeListKey")
     /// The Bandje window opened or closed (the Dock icon follows).
     static let bandjeWindowVisibility = Notification.Name("bandjeWindowVisibility")
     /// Space in the window (not in a text field): play or pause the open recording, else the player's.
@@ -265,6 +366,12 @@ extension Notification.Name {
     static let bandjePrint = Notification.Name("bandjePrint")
     /// The window selected a recording (object: its folder); the menu's current recording follows.
     static let bandjeWindowSelection = Notification.Name("bandjeWindowSelection")
+    /// Opens a library folder in the window's list (object: its name; nil: the top). From the menus.
+    static let bandjeOpenFolder = Notification.Name("bandjeOpenFolder")
+    /// Folders › New Folder… in the menus.
+    static let bandjeNewFolder = Notification.Name("bandjeNewFolder")
+    /// The list's right-click › Naam en kleur…: the recording view (object: the recording's folder) opens its sheet.
+    static let bandjeRenameRecording = Notification.Name("bandjeRenameRecording")
     /// Open the Name and Colour sheet of the open recording (the selftest's screenshot).
     static let bandjeRename = Notification.Name("bandjeRename")
 }
@@ -282,6 +389,12 @@ private struct MainView: View {
         } else {
             splitView
                 .onReceive(NotificationCenter.default.publisher(for: .bandjeTogglePlay)) { _ in togglePlay() }
+                .onReceive(NotificationCenter.default.publisher(for: .bandjeOpenFolder)) { note in
+                    selection.openFolder = note.object as? String
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .bandjeNewFolder)) { _ in selection.newFolder() }
+                .modifier(FolderActionsHost(selection: selection))
+                .environment(selection)
         }
     }
 
@@ -307,26 +420,48 @@ private struct MainView: View {
 
     private var splitView: some View {
         NavigationSplitView {
-            LibraryList(selection: $selection.folder, showsRecorder: $selection.showsRecorder, query: query)
-                // As on the iPhone: Band●je top left, the search field under it.
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        BrandMark(size: 26)
-                        SearchField(text: $query, prompt: tr("window.search", "Titels en transcripten"))
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+            // A folder slides in over the list and back out, as a pushed level (folders.md 10.1).
+            // The header and the record button stay put around the list.
+            VStack(spacing: 0) {
+                // As on the iPhone: Band●je top left, the search field under it; in a folder a back
+                // button, the folder and its name in the wordmark's place.
+                VStack(alignment: .leading, spacing: 10) {
+                    SidebarHeader(openFolder: $selection.openFolder)
+                    SearchField(text: $query, prompt: selection.openFolder.map { tr("window.search.folder", "Zoek in %@", $0) }
+                                ?? tr("window.search", "Titels en transcripten"))
                 }
-                .navigationSplitViewColumnWidth(min: 260, ideal: 320)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                // The folder slides in from the right over the list, and back (folders.md 10.1). Not a
+                // NavigationStack: in a split view's sidebar its push takes the whole column, header
+                // and record button too.
+                ZStack {
+                    if let name = selection.openFolder {
+                        LibraryList(level: name, selection: $selection.folder, showsRecorder: $selection.showsRecorder,
+                                    openFolder: $selection.openFolder, query: query)
+                            .id(selection.levelID)
+                            .transition(.move(edge: .trailing))
+                    } else {
+                        LibraryList(level: nil, selection: $selection.folder, showsRecorder: $selection.showsRecorder,
+                                    openFolder: $selection.openFolder, query: query)
+                            .transition(.move(edge: .leading))
+                    }
+                }
+                .clipped()
+                .animation(.smooth(duration: 0.3), value: selection.levelID)
                 // Recording makes a new recording, so it lives with the list, not with the open one.
-                .safeAreaInset(edge: .bottom) {
-                    // As on the iPhone and iPad: while recording, the button shows the record screen.
-                    RecordButton(isRecording: activity.isRecording) {
-                        if activity.isRecording { showRecorder() } else { activity.toggleRecording() }
+                // As on the iPhone and iPad: while recording, the button shows the record screen.
+                RecordButton(isRecording: activity.isRecording) {
+                    // With a folder open, the new recording goes into it (folders.md 10.4).
+                    // Only a folder that still exists (never bring back one deleted elsewhere).
+                    if activity.isRecording { showRecorder() } else {
+                        activity.toggleRecording(MainWindow.Selection.stillOpen(selection.openFolder, among: library.folders.map(\.name)))
                     }
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity)
                 }
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
+            }
+            .navigationSplitViewColumnWidth(min: 260, ideal: 320)
         } detail: {
             if activity.isRecording, selection.showsRecorder {
                 RecordScreen()
@@ -337,6 +472,9 @@ private struct MainView: View {
                     .id(recording.folder)
             } else if !library.hasLoaded {
                 Color.clear  // the list says "Opnames laden…"
+            } else if ICloudStatus.shared.notice(listEmpty: library.recordings.isEmpty && library.folders.isEmpty && !activity.isRecording) == .empty {
+                // Sync on, iCloud not there: the recordings are in iCloud, not gone (icloud-sync.md).
+                ICloudUnreachableNotice()
             } else {
                 ContentUnavailableView {
                     VStack(spacing: 16) {
@@ -363,6 +501,17 @@ private struct MainView: View {
                 selection.showsRecorder = false
                 NotificationCenter.default.post(name: .bandjeWindowSelection, object: folder)
             }
+        }
+        // A recording chosen elsewhere (menu, Recent Recordings, at opening) in another folder: the
+        // list shows its folder, so the selection is visible. Not while searching (results span folders).
+        .onChange(of: selection.folder, initial: true) { _, folder in
+            selection.showInList(folder, searching: !query.isEmpty)
+        }
+        // The open folder renamed or deleted elsewhere (the iPhone, Finder): back to the top.
+        // Not while it is renamed here (`Selection.renaming`).
+        .onChange(of: library.folders) { _, folders in
+            guard selection.renaming == nil else { return }
+            selection.openFolder = MainWindow.Selection.stillOpen(selection.openFolder, among: folders.map(\.name))
         }
         // A recording starts (here, from the menu or the shortcut): the window shows the running tape.
         .onChange(of: activity.isRecording, initial: true) { _, recording in
@@ -396,11 +545,11 @@ enum LaunchPolicy {
 
     /// Closing the window says once that Band·je keeps running in the menu bar, until "Do not show
     /// this message again".
-    static func showsCloseNotice(_ defaults: UserDefaults = .standard) -> Bool {
+    static func showsCloseNotice(_ defaults: UserDefaults = Prefs.store) -> Bool {
         !defaults.bool(forKey: "closeNoticeSuppressed")
     }
 
-    static func suppressCloseNotice(_ defaults: UserDefaults = .standard) {
+    static func suppressCloseNotice(_ defaults: UserDefaults = Prefs.store) {
         defaults.set(true, forKey: "closeNoticeSuppressed")
     }
 
@@ -421,12 +570,59 @@ enum LaunchPolicy {
 
     /// Settings › Show the window at launch (default on).
     static var windowAtLaunch: Bool {
-        get { UserDefaults.standard.object(forKey: "showWindowAtLaunch") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "showWindowAtLaunch") }
+        get { Prefs.store.object(forKey: "showWindowAtLaunch") as? Bool ?? true }
+        set { Prefs.store.set(newValue, forKey: "showWindowAtLaunch") }
     }
 }
 
 /// The sidebar's search field (AppKit's, so it looks and behaves as in Finder and Mail).
+/// The top of the sidebar: the Band●je wordmark, or in a folder a round back button, the folder's
+/// icon and its name at the wordmark's size (folders.md 10.1).
+private struct SidebarHeader: View {
+    @Binding var openFolder: String?
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let name = openFolder {
+                Button { openFolder = nil } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .modifier(RoundButtonBackground())
+                .keyboardShortcut("[", modifiers: .command)
+                .help(tr("folder.back", "Opnames"))
+                .accessibilityLabel(Text(tr("folder.back", "Opnames")))
+                FolderIcon(color: library.folders.first { $0.name.lowercased() == name.lowercased() }?.color ?? FolderColor.none)
+                Text(name)
+                    .font(.system(size: 26, weight: .bold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityAddTraits(.isHeader)
+            } else {
+                BrandMark(size: 26)
+            }
+        }
+        .frame(height: 34, alignment: .leading)
+        .animation(.smooth(duration: 0.2), value: openFolder)
+    }
+}
+
+/// The round back button: Liquid Glass on macOS 26, a quiet filled circle before it.
+private struct RoundButtonBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            content.background(.quaternary, in: Circle())
+        }
+    }
+}
+
 private struct SearchField: NSViewRepresentable {
     @Binding var text: String
     let prompt: String
@@ -444,6 +640,7 @@ private struct SearchField: NSViewRepresentable {
     func updateNSView(_ field: NSSearchField, context: Context) {
         context.coordinator.text = $text
         if field.stringValue != text { field.stringValue = text }
+        if field.placeholderString != prompt { field.placeholderString = prompt }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
@@ -929,7 +1126,7 @@ private struct RecordScreen: View {
                 .help(tr("menu.mark", "Markeer dit moment") + "  " + Shortcut.mark.display)
                 .accessibilityLabel(Text(tr("menu.mark", "Markeer dit moment")))
                 Button {
-                    activity.toggleRecording()
+                    activity.toggleRecording(nil)
                 } label: {
                     Image(systemName: "stop.fill")
                         .font(.title)
@@ -977,21 +1174,90 @@ private struct RecordingNowRow: View {
 }
 
 /// The library: recordings per day with a mini cassette, the time, length and the transcript's start.
+/// Sync on but iCloud not reachable, and the list empty: where "Nog geen opnames" would be
+/// (../specs/icloud-sync.md, "iCloud niet bereikbaar"). Nothing was deleted, and it says so.
+private struct ICloudUnreachableNotice: View {
+    var body: some View {
+        ContentUnavailableView {
+            Label(tr("icloud.unreachable.title", "Je opnames staan in iCloud"), systemImage: "exclamationmark.icloud")
+        } description: {
+            Text(ICloudSync.unreachableText)
+        }
+        .frame(maxWidth: 460)
+        .accessibilityIdentifier("iCloudUnreachable")
+    }
+}
+
+/// Above a list that still shows this Mac's recordings while those in iCloud are missing: one quiet
+/// line; a click (or hovering) shows the explanation.
+private struct ICloudUnreachableRow: View {
+    static var title: String { tr("icloud.unreachable.row", "Opnames in iCloud zijn niet te zien") }
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(Self.title, systemImage: "exclamationmark.icloud")
+            if expanded {
+                Text(ICloudSync.unreachableText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation { expanded.toggle() } }
+        .help(ICloudSync.unreachableText)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(ICloudSync.unreachableText)
+        .accessibilityIdentifier("iCloudUnreachableRow")
+    }
+}
+
 private struct LibraryList: View {
+    /// The level this list shows: nil the top, else that folder (folders.md 10.1).
+    let level: String?
     @Binding var selection: URL?
     @Binding var showsRecorder: Bool
+    /// The library folder shown; nil: the top (../specs/folders.md 4).
+    @Binding var openFolder: String?
     let query: String
     @Environment(Library.self) private var library
     @Environment(Activity.self) private var activity
+    @Environment(MainWindow.Selection.self) private var windowSelection
+    /// Settings › Opslag: folder rows at the top of the list (default), or only in the menus.
+    @AppStorage("showFoldersInList", store: Prefs.store) private var showFolders = true
     /// The recording to confirm deleting (right-click › Verwijder…, or Delete in the list).
     @State private var toDelete: Recording?
     @State private var error: String?
 
     var body: some View {
-        let results = library.search(query)
+        // At the top a search covers every recording (folders too); in a folder only that folder.
+        let results = query.trimmingCharacters(in: .whitespaces).isEmpty
+            ? library.recordings(inFolder: level)
+            : library.search(query, inFolder: level)
         // Our own selection (band.je navy) instead of List's, which always takes the system accent.
+        let cloudNotice = ICloudStatus.shared.notice(listEmpty: library.recordings.isEmpty && library.folders.isEmpty && !activity.isRecording)
         List {
-            if activity.isRecording, let title = activity.recordingTitle {
+            // Recordings of this Mac are listed, those in iCloud are not (icloud-sync.md).
+            if level == nil, cloudNotice == .row {
+                Section {
+                    ICloudUnreachableRow()
+                        .listRowBackground(Color.clear)
+                }
+            }
+            if level == nil, showFolders, query.trimmingCharacters(in: .whitespaces).isEmpty, !library.folders.isEmpty {
+                Section {
+                    ForEach(library.folders) { folder in
+                        FolderRow(folder: folder, count: library.recordings(inFolder: folder.name).count)
+                            .onTapGesture { openFolder = folder.name }
+                            .contextMenu { folderMenu(folder) }
+                    }
+                }
+            }
+            // The running recording shows at the level it is recorded into.
+            if activity.isRecording, level?.lowercased() == activity.recordingFolder?.lowercased(), let title = activity.recordingTitle {
                 Section {
                     RecordingNowRow(title: title, started: activity.recordingStarted)
                         .contentShape(Rectangle())
@@ -1004,10 +1270,10 @@ private struct LibraryList: View {
             ForEach(Library.days(results), id: \.title) { day in
                 Section(day.title) {
                     ForEach(day.recordings) { recording in
-                        let selected = recording.folder == selection
+                        let selected = recording.folder == selection || windowSelection.picked.contains(recording.folder)
                         row(recording, selected: selected)
                             .contentShape(Rectangle())
-                            .onTapGesture { selection = recording.folder }
+                            .onTapGesture { click(recording.folder, order: results.map(\.folder)) }
                             .listRowBackground(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .fill(selected ? Color.navy : .clear)
@@ -1015,8 +1281,30 @@ private struct LibraryList: View {
                             )
                             .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
                             .contextMenu {
+                              let many = pickedRecordings(results)
+                              if many.count > 1, many.contains(where: { $0.folder == recording.folder }) {
+                                // Several picked: act on all of them (folders.md 10.6).
+                                MoveToFolderMenu(recordings: many)
+                                Divider()
+                                Button(tr("window.deleteMany.menu", "Verwijder %@ opnames…", "\(many.count)"), role: .destructive) {
+                                    windowSelection.deletingMany = many
+                                }
+                                .disabled(many.contains { library.isBusy($0.folder) })
+                              } else {
+                                Button(tr("window.rename.menu", "Naam en kleur…")) {
+                                    let folder = recording.folder
+                                    selection = folder
+                                    Task {  // once the recording view for it is there
+                                        try? await Task.sleep(for: .milliseconds(150))
+                                        NotificationCenter.default.post(name: .bandjeRenameRecording, object: folder)
+                                    }
+                                }
+                                .disabled(library.isBusy(recording.folder))
+                                MoveToFolderMenu(recording: recording)
+                                Divider()
                                 Button(tr("window.delete", "Verwijder…"), role: .destructive) { toDelete = recording }
                                     .disabled(library.isBusy(recording.folder))
+                              }
                             }
                     }
                 }
@@ -1030,17 +1318,50 @@ private struct LibraryList: View {
                 }
             } else if !query.isEmpty, results.isEmpty {
                 ContentUnavailableView.search(text: query)
-            } else if library.recordings.isEmpty, !activity.isRecording {
-                Text(tr("library.none", "Geen opnames")).foregroundStyle(.secondary)
+            } else if level != nil, results.isEmpty {
+                Text(tr("folder.emptyList", "Geen opnames in deze map")).foregroundStyle(.secondary)
+            } else if library.recordings.isEmpty, library.folders.isEmpty, !activity.isRecording {
+                // With the recordings missing from iCloud, the middle of the window explains it.
+                Text(cloudNotice == .empty ? ICloudUnreachableRow.title : tr("library.none", "Geen opnames"))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
             }
         }
         // ↑ and ↓ move the selection, as in a normal list.
         .focusable()
         .focusEffectDisabled()
+        // ↑, ↓ and ⌘A from the window's key monitor (`ListKey`): only the level on screen.
+        .onReceive(NotificationCenter.default.publisher(for: .bandjeListKey)) { note in
+            guard level?.lowercased() == windowSelection.openFolder?.lowercased(),
+                  let key = (note.object as? String).flatMap(ListKey.init(rawValue:)) else { return }
+            switch key {
+            case .up: moveSelection(up: true, in: results)
+            case .down: moveSelection(up: false, in: results)
+            case .all: selectAll(results)
+            }
+        }
+        // ⌘A picks every recording shown (folders.md 10.6).
+        .onCommand(#selector(NSText.selectAll(_:))) { selectAll(results) }
+        // Another level or search: nothing hidden stays picked.
+        .onChange(of: query) { windowSelection.picked = [] }
+        // Chosen elsewhere (menu, Recent Recordings, a move): that one alone.
+        .onChange(of: selection) { _, new in
+            if let new, !windowSelection.picked.contains(new) {
+                windowSelection.picked = [new]
+                windowSelection.pickAnchor = new
+            }
+        }
         // Delete (⌫) proposes to delete the selected recording, as in Finder; it asks first.
         .onDeleteCommand {
-            guard let folder = selection, !library.isBusy(folder),
-                  let recording = library.recordings.first(where: { $0.folder == folder }) else { return }
+            let many = pickedRecordings(results)
+            if many.count > 1 {
+                // One still being transcribed or summarized: nothing goes, and the Mac says so.
+                if many.contains(where: { library.isBusy($0.folder) }) { NSSound.beep() } else { windowSelection.deletingMany = many }
+                return
+            }
+            guard let folder = selection, let recording = library.recordings.first(where: { $0.folder == folder }) else { return }
+            if library.isBusy(folder) { NSSound.beep(); return }
             toDelete = recording
         }
         .confirmationDialog(tr("window.delete.title", "%@ verwijderen?", toDelete?.title ?? ""),
@@ -1057,15 +1378,52 @@ private struct LibraryList: View {
             Text(error ?? "")
         }
         .onMoveCommand { direction in
-            let all = results.map(\.folder)
-            guard !all.isEmpty else { return }
-            let i = selection.flatMap { all.firstIndex(of: $0) }
-            switch direction {
-            case .up: selection = all[max(0, (i ?? 1) - 1)]
-            case .down: selection = all[min(all.count - 1, (i ?? -1) + 1)]
-            default: break
-            }
+            if direction == .up || direction == .down { moveSelection(up: direction == .up, in: results) }
         }
+    }
+
+    /// ↑ or ↓: the recording above or below, picked alone, as in Finder.
+    private func moveSelection(up: Bool, in results: [Recording]) {
+        let all = results.map(\.folder)
+        guard !all.isEmpty else { return }
+        let i = selection.flatMap { all.firstIndex(of: $0) }
+        selection = up ? all[max(0, (i ?? 1) - 1)] : all[min(all.count - 1, (i ?? -1) + 1)]
+        windowSelection.picked = selection.map { [$0] } ?? []
+        windowSelection.pickAnchor = selection
+    }
+
+    /// ⌘A: every recording shown (folders.md 10.6).
+    private func selectAll(_ results: [Recording]) {
+        windowSelection.picked = Set(results.map(\.folder))
+        if selection == nil { selection = results.first?.folder }
+    }
+
+    /// The picked recordings among those shown (never one that is hidden by a search or level).
+    private func pickedRecordings(_ shown: [Recording]) -> [Recording] {
+        shown.filter { windowSelection.picked.contains($0.folder) }
+    }
+
+    /// A click on a row: ⌘ and ⇧ pick several (folders.md 10.6); the detail shows the one clicked.
+    private func click(_ url: URL, order: [URL]) {
+        let flags = NSEvent.modifierFlags
+        let command = flags.contains(.command), shift = flags.contains(.shift)
+        let current = windowSelection.picked.isEmpty ? Set(selection.map { [$0] } ?? []) : windowSelection.picked
+        let picked = MainWindow.Selection.pick(url, in: order, picked: current, anchor: windowSelection.pickAnchor ?? selection,
+                                               command: command, shift: shift)
+        windowSelection.picked = picked
+        if !shift { windowSelection.pickAnchor = url }
+        selection = picked.contains(url) ? url : order.last { picked.contains($0) }
+    }
+
+    /// Right-click on a folder row.
+    @ViewBuilder private func folderMenu(_ folder: LibraryFolder) -> some View {
+        Button(tr("window.rename.menu", "Naam en kleur…")) { windowSelection.editingFolder = folder }
+        Button(tr("folder.export", "Exporteer…")) { windowSelection.exportingFolder = folder }
+            .disabled(library.recordings(inFolder: folder.name).isEmpty)
+        Divider()
+        // Not while a job writes into one of its recordings (as a recording's own Delete…).
+        Button(tr("window.delete", "Verwijder…"), role: .destructive) { windowSelection.deletingFolder = folder }
+            .disabled(library.recordings(inFolder: folder.name).contains { library.isBusy($0.folder) })
     }
 
     private func delete(_ recording: Recording) {
@@ -1075,6 +1433,7 @@ private struct LibraryList: View {
                 Playback.removed(recording)  // P9
                 if selection == recording.folder { selection = nil }
             } catch {
+                appLog.error("library: delete failed: \(Diagnostics.code(error))")
                 self.error = error.localizedDescription
             }
         }

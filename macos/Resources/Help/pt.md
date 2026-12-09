@@ -62,6 +62,19 @@ Escolha **Abrir o Band·je** no menu (⌘O). A janela também abre quando você 
 - **Mais**: **Nome e cor…** (ou clique no título na fita): o nome e a cor da fita, **Nomear falantes…**, **Mostrar no Finder**, **Apagar…** (vai para o Lixo).
 - Você também pode apagar uma gravação pela lista: clique nela com o botão direito e escolha **Apagar…**, ou selecione-a e pressione ⌫. O Band·je pergunta antes.
 
+### Pastas
+Mantenha as gravações juntas, para um projeto, um cliente ou um livro.
+
+- **Pastas › Nova pasta…** (⇧⌘N): dê um nome e uma cor. A cor também é a etiqueta da pasta no Finder.
+- As pastas ficam no topo da lista. Clique em uma para abri-la; o botão redondo de voltar no topo (ou ⌘[) volta. A gravação que você está ouvindo continua aberta.
+- Mover: clique com o botão direito em uma gravação, ou use **Mais** ao lado, e escolha **Mover para pasta**. Se ainda não houver pastas, **Criar pasta…** cria uma e move a gravação para ela. **Início**, no topo desse menu, tira a gravação da pasta de novo.
+- Com uma pasta aberta, o botão de gravar da janela grava nessa pasta. Uma gravação iniciada na barra de menus ou com o atalho vai para o topo da lista.
+- Várias de uma vez: ⌘-clique ou ⇧-clique nas gravações (⌘A seleciona todas) e clique com o botão direito para **Mover para pasta** ou **Apagar gravações…**. Apagar várias pergunta duas vezes: digite a palavra mostrada.
+- Clique com o botão direito em uma pasta para **Nome e cor…**, **Exportar…** (um só arquivo Markdown, PDF ou de texto com todas as gravações, das mais antigas ou das mais recentes, com ou sem resumos) e **Apagar…**. Uma pasta com gravações pergunta duas vezes: digite a palavra indicada. A pasta e suas gravações vão para o Lixo.
+- A busca no topo encontra gravações em todas as pastas; dentro de uma pasta, busca só nela.
+- As pastas sincronizam com o iCloud como as gravações. Atualize também o Band·je para a 1.2 no iPhone e no iPad: as versões anteriores não mostram gravações que estão em uma pasta.
+- Prefere uma lista curta? Desative **Mostrar pastas na lista** em [Ajustes](#settings) › Armazenamento e abra as pastas pelo menu **Pastas**, também no menu da barra de menus.
+
 ## Ditado {#dictation}
 Pressione ⌃⌥⌘D, fale, e seu texto fica na área de transferência. Cole-o com ⌘V onde está o cursor: num chat, num e-mail, num editor ou no Terminal.
 
@@ -240,6 +253,9 @@ Os resumos exigem macOS 26 ou posterior, com a Apple Intelligence ativada em Aju
 
 ### O atalho não funciona
 Outro app pode estar usando a mesma combinação. Escolha outra em [Ajustes](#settings).
+
+### Diagnóstico para o suporte
+Escolha **Help › Exportar diagnóstico…** (ou mantenha ⌥ pressionada no menu do Band·je na barra de menus) e salve o arquivo para enviá-lo ao suporte. Ele contém apenas o que aconteceu no Band·je, seus ajustes e contagens: nenhum título de gravação, nenhuma transcrição, nenhum áudio. O Band·je nunca o envia sozinho.
 
 ## Sobre o Band·je {#about}
 O Band·je é feito pela Neurendal B.V., na Holanda.

@@ -601,7 +601,7 @@ struct CoverArt: View {
         } catch {
             try? FileManager.default.removeItem(at: temp)
             if !embedded { dropCover() }
-            NSLog("Bandje: cover not embedded: \(error.localizedDescription)")
+            appLog.error("cover: not embedded: \(Diagnostics.code(error))")
         }
     }
 }

@@ -114,6 +114,12 @@
 /* BandjeApp.swift | NL: Omzetten mislukt */
 "convert.failed" = "Conversione non riuscita";
 
+/* BandjeApp.swift | NL: Diagnose niet bewaard */
+"diagnostics.failed" = "Diagnostica non salvata";
+
+/* DiagnosticsLog.swift | NL: Dit rapport bevat alleen wat er in Band·je is gebeurd. Er staan geen gegevens over jou of je opnames in: geen opnametitels, geen transcripten, geen audio. */
+"diagnostics.privacy" = "Questo rapporto contiene solo ciò che è successo in Band·je. Non contiene dati su di te o sulle tue registrazioni: nessun titolo di registrazione, nessuna trascrizione, nessun audio.";
+
 /* BandjeApp.swift | NL: Dicteren mislukt */
 "dictate.failed" = "Dettatura non riuscita";
 
@@ -219,11 +225,125 @@
 /* BandjeApp.swift | NL: Eén bestand met speler, transcript, samenvattingen en de audio. Werkt in elke browser, ook offline. Compact maakt de audio kleiner, zodat het in een mail past. */
 "export.text" = "Un unico file con player, trascrizione, riassunti e audio. Funziona in qualsiasi browser, anche offline. Compatta riduce l’audio perché stia in un’email.";
 
+/* FileWriter.swift | NL: Sta Band·je toe deze map te gebruiken. */
+"folder.allowAccess" = "Consenti a Band·je di usare questa cartella.";
+
+/* MainWindow.swift | NL: Opnames */
+"folder.back" = "Registrazioni";
+
 /* BandjeApp.swift | NL: Even wachten */
 "folder.busy" = "Un momento";
 
 /* BandjeApp.swift | NL: Wijzig de map als Band·je niet opneemt, transcribeert of samenvat. */
 "folder.busy.text" = "Cambia la cartella quando Band·je non sta registrando, trascrivendo o riassumendo.";
+
+/* Library.swift | NL: Er wordt in deze map opgenomen. Stop de opname eerst. */
+"folder.busyRecording" = "Stai registrando in questa cartella. Prima interrompi la registrazione.";
+
+/* Folders.swift | NL: Blauw */
+"folder.color.blue" = "Blu";
+
+/* Folders.swift | NL: Groen */
+"folder.color.green" = "Verde";
+
+/* Folders.swift | NL: Grijs */
+"folder.color.grey" = "Grigio";
+
+/* Folders.swift | NL: Geen kleur */
+"folder.color.none" = "Nessun colore";
+
+/* Folders.swift | NL: Oranje */
+"folder.color.orange" = "Arancione";
+
+/* Folders.swift | NL: Paars */
+"folder.color.purple" = "Viola";
+
+/* Folders.swift | NL: Rood */
+"folder.color.red" = "Rosso";
+
+/* Folders.swift | NL: Geel */
+"folder.color.yellow" = "Giallo";
+
+/* Folders.swift | NL: Maak */
+"folder.create" = "Crea";
+
+/* Folders.swift | NL: Maak map… */
+"folder.createFor" = "Crea cartella…";
+
+/* Folders.swift | NL: Ja, zet in prullenmand */
+"folder.delete.confirm" = "Sì, sposta nel Cestino";
+
+/* Folders.swift | NL: De map is leeg. */
+"folder.delete.empty" = "La cartella è vuota.";
+
+/* Folders.swift | NL: “%@” en de opnames erin gaan naar de prullenmand, ook op je andere apparaten. */
+"folder.delete.icloud" = "«%@» e le sue registrazioni vanno nel Cestino, anche sugli altri dispositivi.";
+
+/* Folders.swift | NL: Er staan nog %@ opnames in. Die gaan allemaal ook naar de prullenmand. */
+"folder.delete.many" = "Contiene ancora %@ registrazioni. Andranno tutte nel Cestino.";
+
+/* Folders.swift | NL: Zet in prullenmand… */
+"folder.delete.next" = "Sposta nel Cestino…";
+
+/* Folders.swift | NL: Er staat nog 1 opname in. Die gaat ook naar de prullenmand. */
+"folder.delete.one" = "Contiene ancora 1 registrazione. Andrà anche lei nel Cestino.";
+
+/* Folders.swift | NL: “%@” en de opnames erin gaan naar de prullenmand. */
+"folder.delete.text" = "«%@» e le sue registrazioni vanno nel Cestino.";
+
+/* Folders.swift | NL: Map “%@” verwijderen? */
+"folder.delete.title" = "Eliminare la cartella «%@»?";
+
+/* Folders.swift | NL: Typ %@ om te bevestigen */
+"folder.delete.type" = "Digita %@ per confermare";
+
+/* Folders.swift | NL: Naam en kleur */
+"folder.edit.title" = "Nome e colore";
+
+/* MainWindow.swift | NL: Geen opnames in deze map */
+"folder.emptyList" = "Nessuna registrazione in questa cartella";
+
+/* FolderExport.swift | NL: Exporteer… */
+"folder.export" = "Esporta…";
+
+/* FolderExport.swift | NL: Formaat */
+"folder.export.format" = "Formato";
+
+/* FolderExport.swift | NL: Nieuwste eerst */
+"folder.export.newest" = "Prima le più recenti";
+
+/* FolderExport.swift | NL: (geen transcript) */
+"folder.export.noTranscript" = "(nessuna trascrizione)";
+
+/* FolderExport.swift | NL: Oudste eerst */
+"folder.export.oldest" = "Prima le più vecchie";
+
+/* FolderExport.swift | NL: Volgorde */
+"folder.export.order" = "Ordine";
+
+/* FolderExport.swift | NL: Samenvattingen */
+"folder.export.summaries" = "Riassunti";
+
+/* FolderExport.swift | NL: Tekst */
+"folder.export.text" = "Testo";
+
+/* FolderExport.swift | NL: Exporteer “%@” */
+"folder.export.title" = "Esporta «%@»";
+
+/* FolderExport.swift | NL: Transcripten */
+"folder.export.transcripts" = "Trascrizioni";
+
+/* Folders.swift | NL: Startscherm */
+"folder.home" = "Home";
+
+/* Folders.swift | NL: Verplaats naar map */
+"folder.moveTo" = "Sposta in cartella";
+
+/* BandjeApp.swift | NL: Nieuwe map… */
+"folder.new.menu" = "Nuova cartella…";
+
+/* Folders.swift | NL: Nieuwe map */
+"folder.new.title" = "Nuova cartella";
 
 /* BandjeApp.swift | NL: Map niet gekozen */
 "folder.notChosen" = "Cartella non scelta";
@@ -248,6 +368,9 @@
 
 /* BandjeApp.swift | NL: Gebruik toch */
 "folder.synced.use" = "Usa comunque";
+
+/* BandjeApp.swift | NL: Opnames */
+"folder.top" = "Registrazioni";
 
 /* BandjeApp.swift | NL: Opnamemap niet bereikbaar */
 "folder.unreachable" = "Cartella delle registrazioni non raggiungibile";
@@ -330,6 +453,15 @@
 /* BandjeApp.swift | NL: Niet naar iCloud verplaatst */
 "icloud.publishFailed.title" = "Non spostato su iCloud";
 
+/* MainWindow.swift | NL: Opnames in iCloud zijn niet te zien */
+"icloud.unreachable.row" = "Le registrazioni su iCloud non vengono mostrate";
+
+/* ICloud.swift | NL: iCloud is niet bereikbaar. Controleer in Systeeminstellingen of je bent ingelogd bij iCloud en of iCloud Drive aanstaat voor Band·je. Er is niets verwijderd. */
+"icloud.unreachable.text" = "iCloud non è disponibile. In Impostazioni di Sistema, controlla di aver effettuato l’accesso a iCloud e che iCloud Drive sia attivo per Band·je. Non è stato eliminato nulla.";
+
+/* MainWindow.swift | NL: Je opnames staan in iCloud */
+"icloud.unreachable.title" = "Le tue registrazioni sono su iCloud";
+
 /* FileWriter.swift | NL: Band·je kan de audio in %@ niet omzetten. */
 "import.convertFailed" = "Band·je non riesce a convertire l’audio di %@.";
 
@@ -351,11 +483,20 @@
 /* RecordingView.swift | NL: Notitie toevoegen… */
 "marker.addNote" = "Aggiungi una nota…";
 
+/* RecordingView.swift | NL: Kopieer passage */
+"marker.copyPassage" = "Copia passaggio";
+
+/* RecordingView.swift | NL: Kopieer gemarkeerde passages */
+"marker.copyPassages" = "Copia passaggi contrassegnati";
+
 /* RecordingView.swift | NL: Notitie… */
 "marker.note" = "Nota…";
 
 /* RecordingView.swift | NL: Notitie bij %@ */
 "marker.noteTitle" = "Nota a %@";
+
+/* RecordingView.swift | NL: %@: gemarkeerde passages */
+"marker.passages.heading" = "%@: passaggi contrassegnati";
 
 /* RecordingView.swift | NL: Speel af vanaf deze marker */
 "marker.play" = "Riproduci da questo segnalibro";
@@ -420,11 +561,17 @@
 /* BandjeApp.swift | NL: Wijzig */
 "menu.edit" = "Composizione";
 
+/* BandjeApp.swift | NL: Exporteer diagnose… */
+"menu.exportDiagnostics" = "Esporta diagnostica…";
+
 /* BandjeApp.swift | NL: Archief */
 "menu.file" = "File";
 
 /* BandjeApp.swift | NL: Zoek… */
 "menu.find" = "Trova…";
+
+/* BandjeApp.swift | NL: Mappen */
+"menu.folders" = "Cartelle";
 
 /* BandjeApp.swift | NL: Help */
 "menu.help" = "Help";
@@ -695,6 +842,15 @@
 
 /* Shortcuts.swift | NL: Nieuwe opnames komen hier. Bestaande opnames, templates en spraakmodellen blijven waar ze staan. */
 "settings.folder.hint" = "Le nuove registrazioni vanno qui. Le registrazioni esistenti, i modelli e i modelli vocali restano dove sono.";
+
+/* Shortcuts.swift | NL: Mappen */
+"settings.folders" = "Cartelle";
+
+/* Shortcuts.swift | NL: Uit: open mappen via het menu Mappen. */
+"settings.folders.hint" = "Disattivato: apri le cartelle dal menu Cartelle.";
+
+/* Shortcuts.swift | NL: Toon mappen in de lijst */
+"settings.folders.toggle" = "Mostra le cartelle nell’elenco";
 
 /* MainWindow.swift | NL: Log in bij iCloud en zet iCloud Drive aan in Systeeminstellingen. */
 "settings.icloud.noAccount" = "Accedi a iCloud e attiva iCloud Drive in Impostazioni di Sistema.";
@@ -1077,6 +1233,12 @@
 /* TranscriptWriter.swift | NL: %@ is geen transcript van Band·je. */
 "transcript.unreadable" = "%@ non è una trascrizione di Band·je.";
 
+/* BandjeApp.swift | NL: Werk het daar ook bij naar 1.2, zodat je de nieuwe functies overal kunt gebruiken, zoals mappen. */
+"update.otherDevices.text" = "Aggiornalo anche lì alla 1.2, così puoi usare le nuove funzioni ovunque, come le cartelle.";
+
+/* BandjeApp.swift | NL: Gebruik je Band·je ook op je iPhone of iPad? */
+"update.otherDevices.title" = "Usi Band·je anche su iPhone o iPad?";
+
 /* Shortcuts.swift | NL: Toegang */
 "welcome.access" = "Accesso";
 
@@ -1206,7 +1368,7 @@
 /* MainWindow.swift | NL: De opname gaat naar de prullenmand, ook op je andere apparaten. */
 "window.delete.icloud" = "La registrazione va nel Cestino, anche sugli altri dispositivi.";
 
-/* MainWindow.swift | NL: Zet in prullenmand */
+/* Folders.swift | NL: Zet in prullenmand */
 "window.delete.ok" = "Sposta nel Cestino";
 
 /* MainWindow.swift | NL: De opname met transcript en samenvattingen gaat naar de prullenmand. */
@@ -1214,6 +1376,21 @@
 
 /* MainWindow.swift | NL: %@ verwijderen? */
 "window.delete.title" = "Eliminare %@?";
+
+/* Folders.swift | NL: %@ opnames gaan naar de prullenmand. */
+"window.deleteMany.count" = "%@ registrazioni vanno nel Cestino.";
+
+/* Folders.swift | NL: De opnames met transcripten en samenvattingen gaan naar de prullenmand, ook op je andere apparaten. */
+"window.deleteMany.icloud" = "Le registrazioni vanno nel Cestino con trascrizioni e riassunti, anche sugli altri dispositivi.";
+
+/* MainWindow.swift | NL: Verwijder %@ opnames… */
+"window.deleteMany.menu" = "Elimina %@ registrazioni…";
+
+/* Folders.swift | NL: De opnames met transcripten en samenvattingen gaan naar de prullenmand. */
+"window.deleteMany.text" = "Le registrazioni vanno nel Cestino con trascrizioni e riassunti.";
+
+/* Folders.swift | NL: %@ opnames in de prullenmand zetten? */
+"window.deleteMany.title" = "Spostare %@ registrazioni nel Cestino?";
 
 /* RecordingView.swift | NL: Deze opname is verwijderd. */
 "window.deleted" = "Questa registrazione è stata eliminata.";
@@ -1227,7 +1404,7 @@
 /* MainWindow.swift | NL: Neem op met de knop hierboven of met %@. */
 "window.empty.text" = "Registra con il pulsante qui sopra o con %@.";
 
-/* MainWindow.swift | NL: Er ging iets mis */
+/* FolderExport.swift | NL: Er ging iets mis */
 "window.error" = "Qualcosa è andato storto";
 
 /* RecordingView.swift | NL: 15 seconden vooruit */
@@ -1266,13 +1443,13 @@
 /* RecordingView.swift | NL: Dubbelklik om de naam en kleur te wijzigen */
 "window.rename.doubleClick" = "Fai doppio clic per cambiare nome e colore";
 
-/* RecordingView.swift | NL: Naam */
+/* Folders.swift | NL: Naam */
 "window.rename.field" = "Nome";
 
-/* RecordingView.swift | NL: Naam en kleur… */
+/* MainWindow.swift | NL: Naam en kleur… */
 "window.rename.menu" = "Nome e colore…";
 
-/* RecordingView.swift | NL: Bewaar */
+/* Folders.swift | NL: Bewaar */
 "window.rename.save" = "Salva";
 
 /* RecordingView.swift | NL: Naam en kleur */
@@ -1283,6 +1460,9 @@
 
 /* RecordingView.swift | NL: %1$@ van %2$@ */
 "window.search.count" = "%1$@ di %2$@";
+
+/* MainWindow.swift | NL: Zoek in %@ */
+"window.search.folder" = "Cerca in %@";
 
 /* RecordingView.swift | NL: Zoek in transcript */
 "window.searchTranscript" = "Cerca nella trascrizione";

@@ -202,6 +202,9 @@ struct PurchaseSection: View {
             }
             .disabled(busy)
             .accessibilityIdentifier("settingsRestore")
+            #if LICENSE
+            LicenseRows()
+            #endif
             Button("Redeem Code…") { redeeming = true }
                 .accessibilityIdentifier("settingsRedeem")
             if purchases.pending {

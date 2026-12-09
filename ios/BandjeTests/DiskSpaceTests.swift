@@ -316,6 +316,22 @@ struct LeftoverTests {
         }
     }
 
+    /// In a library folder: an old cover embed (a copy; the audio itself stays) goes, the same as
+    /// at the top; `.converting.` and every audio file stay.
+    @Test func oldCoverEmbedsInAFolderGoAudioStays() throws {
+        let local = try tempDir()
+        defer { try? fm.removeItem(at: local) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .none, in: local)
+        let rec = folder.appending(path: "Opa", directoryHint: .isDirectory)
+        let audio = try file("Opa.m4a", in: rec, old: true)
+        try RecordingMeta(created: Date()).write(to: rec)
+        let embedding = try file(".embedding-1.m4a", in: rec, old: true)
+        let converting = try file("Opa.converting.m4a", in: rec, old: true)
+        Storage.removeLeftovers(in: [local], local: local)
+        #expect(!fm.fileExists(atPath: embedding.path))
+        #expect(fm.fileExists(atPath: audio.path) && fm.fileExists(atPath: converting.path))
+    }
+
     @Test func oldIncomingFilesOfTheShareExtensionGo() throws {
         let inbox = try tempDir()
         defer { try? fm.removeItem(at: inbox) }

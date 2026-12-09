@@ -28,13 +28,13 @@ struct Shortcut: Equatable {
     }
 
     private static func load(_ key: String) -> Shortcut? {
-        guard let d = UserDefaults.standard.dictionary(forKey: key),
+        guard let d = Prefs.store.dictionary(forKey: key),
               let code = d["keyCode"] as? Int, let mods = d["modifiers"] as? Int else { return nil }
         return Shortcut(keyCode: code, modifiers: mods)
     }
 
     private static func save(_ s: Shortcut, _ key: String) {
-        UserDefaults.standard.set(["keyCode": s.keyCode, "modifiers": s.modifiers], forKey: key)
+        Prefs.store.set(["keyCode": s.keyCode, "modifiers": s.modifiers], forKey: key)
     }
 
     /// From a key press in the shortcut window. Needs ⌘, ⌃ or ⌥, except for F1–F20.
@@ -120,16 +120,22 @@ enum AppLanguage {
         return (locale.localizedString(forLanguageCode: code) ?? code).capitalized(with: locale)
     }
 
+    /// One of `codes` for the first of an app's own `AppleLanguages` ("de-DE" is "de"), else nil.
+    static func code(in appleLanguages: [String]?) -> String? {
+        appleLanguages?.first.flatMap { code in codes.first { code == $0 || code.hasPrefix($0 + "-") } }
+    }
+
     static var chosen: String? {
         get {
             let domain = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")
-            return (domain?["AppleLanguages"] as? [String])?.first.flatMap { code in
-                codes.first { code == $0 || code.hasPrefix($0 + "-") }
-            }
+            return code(in: domain?["AppleLanguages"] as? [String])
         }
         set {
             if let newValue { UserDefaults.standard.set([newValue], forKey: "AppleLanguages") }
             else { UserDefaults.standard.removeObject(forKey: "AppleLanguages") }
+            // The shared copy (Prefs.languageKey): the other build picks it up at its next launch.
+            if let newValue { Prefs.store.set(newValue, forKey: Prefs.languageKey) }
+            else { Prefs.store.removeObject(forKey: Prefs.languageKey) }
         }
     }
 }
@@ -278,7 +284,7 @@ private struct RowToggle: View {
 private struct GeneralSettings: View {
     let restart: () -> Void
     @State private var windowAtLaunch = LaunchPolicy.windowAtLaunch
-    @State private var showInDock = UserDefaults.standard.bool(forKey: "showInDock")
+    @State private var showInDock = Prefs.store.bool(forKey: "showInDock")
     @State private var loginOn = LoginItem.isOn
     @State private var loginApproval = LoginItem.needsApproval
     @State private var loginError: String?
@@ -330,7 +336,7 @@ private struct GeneralSettings: View {
         }
         .onChange(of: windowAtLaunch) { LaunchPolicy.windowAtLaunch = windowAtLaunch }
         .onChange(of: showInDock) {
-            UserDefaults.standard.set(showInDock, forKey: "showInDock")
+            Prefs.store.set(showInDock, forKey: "showInDock")
             NotificationCenter.default.post(name: .bandjeWindowVisibility, object: nil)
         }
         .onChange(of: language) {
@@ -529,7 +535,7 @@ private struct TranscriptionSettings: View {
                 Text(tr("settings.transcription.automatic", "Automatisch")).foregroundStyle(.secondary)
             }
         }
-        .onChange(of: auto) { UserDefaults.standard.set(auto, forKey: "autoTranscribe") }
+        .onChange(of: auto) { Prefs.store.set(auto, forKey: "autoTranscribe") }
         .onChange(of: speakers) { Transcriber.detectSpeakers = speakers }
     }
 }
@@ -542,9 +548,17 @@ private struct StorageSettings: View {
     @State private var folder = OutputLocation.directory
     @State private var syncOn = ICloudSync.isOn
     @State private var availability = ICloudSync.availability
+    /// ../specs/folders.md 4: folder rows at the top of the list, or only in the menus.
+    @AppStorage("showFoldersInList", store: Prefs.store) private var showFolders = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
+            SettingsCard(title: tr("settings.folders", "Mappen"),
+                         footer: tr("settings.folders.hint", "Uit: open mappen via het menu Mappen.")) {
+                SettingsRow(label: tr("settings.folders.toggle", "Toon mappen in de lijst")) {
+                    RowToggle(isOn: $showFolders)
+                }
+            }
             SettingsCard(title: "iCloud", footer: footer) {
                 SettingsRow(label: tr("settings.icloud.toggle", "Synchroniseer via iCloud")) {
                     RowToggle(isOn: Binding(get: { syncOn }, set: { on in

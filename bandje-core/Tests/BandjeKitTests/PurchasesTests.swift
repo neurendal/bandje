@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
+import StoreKit
 import Testing
 @testable import BandjeKit
 
@@ -29,6 +30,21 @@ import Testing
         #expect(!PurchaseRules.isExistingCustomer(originalAppVersion: "1.1.0", originalPurchaseDate: day, freeSince: day))
         #expect(!PurchaseRules.isExistingCustomer(originalAppVersion: "", originalPurchaseDate: day))
         #expect(!PurchaseRules.isExistingCustomer(originalAppVersion: "abc", originalPurchaseDate: day))
+    }
+
+    @Test func paidForAFreemiumVersionBeforeThePriceWentToFree() throws {
+        let cutoff = try #require(PurchaseRules.freeSince)
+        #expect(cutoff == ISO8601DateFormatter().date(from: "2026-11-24T02:00:00Z"))
+        // Paid for 1.1.1 on 2026-11-20 (iPhone build or Mac version): existing customer.
+        let paid = try #require(ISO8601DateFormatter().date(from: "2026-11-20T12:00:00Z"))
+        #expect(PurchaseRules.isExistingCustomer(originalAppVersion: "20261120.1405", originalPurchaseDate: paid, freeSince: cutoff))
+        #expect(PurchaseRules.isExistingCustomer(originalAppVersion: "1.1.1", originalPurchaseDate: paid, freeSince: cutoff))
+        // Downloaded for free after the cutoff: not.
+        let free = cutoff.addingTimeInterval(60)
+        #expect(!PurchaseRules.isExistingCustomer(originalAppVersion: "1.1.1", originalPurchaseDate: free, freeSince: cutoff))
+        // The production path uses freeSince.
+        #expect(Purchases.existingCustomer(environment: .production, originalAppVersion: "1.1.1", originalPurchaseDate: paid))
+        #expect(!Purchases.existingCustomer(environment: .production, originalAppVersion: "1.1.1", originalPurchaseDate: free))
     }
 
     @Test func fiveFreeTranscriptionsEachRecordingOnce() {
@@ -188,9 +204,29 @@ import Testing
     }
 }
 
+@MainActor @Suite struct PurchasesLicenseTests {
+    @Test func licenseUnlimitedUnlocksTranscribing() {
+        let p = Purchases(storage: MemoryUsageStorage())
+        p.setExistingCustomerForTesting(false)
+        #expect(!p.hasUnlimited && !p.hasDictation)
+        p.licenseUnlimited = true
+        #expect(p.hasUnlimited && p.hasDictation && p.mayTranscribe("x"))
+        p.noteTranscribed("a")
+        #expect(p.usage.transcribed.isEmpty)
+    }
+
+    @Test func overrideFreeWinsOverLicense() {
+        let p = Purchases(storage: MemoryUsageStorage())
+        p.licenseUnlimited = true
+        p.start(override: .free)
+        #expect(!p.hasUnlimited && !p.hasDictation)
+    }
+}
+
 @Suite struct ExistingCustomerCheckTests {
     @Test func onlyProductionDecides() {
-        let d = Date()
+        // Downloaded after the price went to free, so only the version decides.
+        let d = Date(timeIntervalSince1970: 1_900_000_000)
         #expect(Purchases.existingCustomer(environment: .production, originalAppVersion: "1.0", originalPurchaseDate: d))
         #expect(!Purchases.existingCustomer(environment: .production, originalAppVersion: "1.1.0", originalPurchaseDate: d))
         // Sandbox and Xcode say "1.0" for everyone: never an existing customer there.
@@ -313,5 +349,46 @@ final class FakeKeychain: @unchecked Sendable {
         let storage = KeychainUsageStorage(service: "test", calls: keychain.calls)
         storage.save(FreeUsage(transcribed: ["x"]))
         #expect(keychain.writes == 0)
+    }
+}
+
+struct FixedSource: EntitlementSource {
+    let u: Bool, d: Bool
+    func current() async -> (unlimited: Bool, dictation: Bool) { (u, d) }
+}
+
+@MainActor @Suite struct PurchasesSourceTests {
+    @Test func sourceWithNothingIsNotExistingCustomer() async {
+        let p = Purchases(storage: MemoryUsageStorage())
+        p.start(source: FixedSource(u: false, d: false))
+        await p.refresh()
+        #expect(p.existingCustomer == false)
+        #expect(!p.hasUnlimited)
+        #expect(!p.hasDictation)
+    }
+
+    @Test func sourceDictationOnly() async {
+        let p = Purchases(storage: MemoryUsageStorage())
+        p.start(source: FixedSource(u: false, d: true))
+        await p.refresh()
+        #expect(p.existingCustomer == false)
+        #expect(!p.hasUnlimited)
+        #expect(p.hasDictation)
+    }
+
+    @Test func sourceUnlimitedIncludesDictation() async {
+        let p = Purchases(storage: MemoryUsageStorage())
+        p.start(source: FixedSource(u: true, d: false))
+        await p.refresh()
+        #expect(p.hasUnlimited)
+        #expect(p.hasDictation)
+    }
+
+    @Test func overrideWinsOverSource() async {
+        let p = Purchases(storage: MemoryUsageStorage())
+        p.start(override: .free, source: FixedSource(u: true, d: true))
+        await p.refresh()
+        #expect(!p.hasUnlimited)
+        #expect(!p.hasDictation)
     }
 }

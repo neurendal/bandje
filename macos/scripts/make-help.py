@@ -15,7 +15,10 @@ Every language must have the same anchors as en.md, in the same order. A languag
 gets the English book (CFBundleDevelopmentRegion en).
 
   scripts/make-help.py check            validate the sources (exit 1 on problems)
-  scripts/make-help.py build <app>      write <app>/Contents/Resources/Bandje.help, index it, clear helpd's cache
+  scripts/make-help.py build <app> [overlay]
+                                        write <app>/Contents/Resources/Bandje.help, index it, clear helpd's cache.
+                                        overlay: a folder with <lang>.md pages for one build variant; a page
+                                        with an existing anchor replaces it, a new anchor is added at the end
   scripts/make-help.py clear            quit Tips / Help Viewer and clear helpd's cached copy of the book
   scripts/make-help.py web <outdir>     the same pages as a static site for band.je/support/help:
                                         <outdir>/<lang>/index.html and <anchor>.html, <outdir>/logo.png
@@ -35,9 +38,14 @@ BOOK_ID = "com.neurendal.bandje.help"
 HEAD = re.compile(r"^## (.+?) \{#([a-z0-9-]+)\}\s*$")
 
 
-def parse(lang):
-    path = os.path.join(SRC, lang + ".md")
+def parse(lang, src=SRC, overlay=False):
+    path = os.path.join(src, lang + ".md")
     lines = open(path, encoding="utf-8").read().splitlines()
+    if overlay:  # no book title; an optional <!-- comment --> first
+        if lines and lines[0].startswith("<!--"):
+            end = next((i for i, l in enumerate(lines) if "-->" in l), 0)
+            lines = lines[end + 1:]
+        lines = ["# overlay"] + lines
     if not lines or not lines[0].startswith("# "):
         sys.exit("%s: first line must be '# Book title'" % path)
     book = {"title": lines[0][2:].strip(), "intro": [], "pages": []}
@@ -230,7 +238,18 @@ def check():
     print("help: %d pages, sources ok" % len(anchors))
 
 
-def build(app):
+def apply_overlay(book, lang, overlay):
+    if not overlay or not os.path.exists(os.path.join(overlay, lang + ".md")):
+        return
+    pages = {p["anchor"]: i for i, p in enumerate(book["pages"])}
+    for p in parse(lang, overlay, overlay=True)["pages"]:
+        if p["anchor"] in pages:
+            book["pages"][pages[p["anchor"]]] = p
+        else:
+            book["pages"].append(p)
+
+
+def build(app, overlay=None):
     check()
     book_dir = os.path.join(app, "Contents", "Resources", "Bandje.help")
     shutil.rmtree(book_dir, ignore_errors=True)
@@ -242,6 +261,7 @@ def build(app):
         if not os.path.exists(os.path.join(SRC, lang + ".md")):
             continue
         book = parse(lang)
+        apply_overlay(book, lang, overlay)
         d = os.path.join(res, lang + ".lproj")
         os.makedirs(d)
         home = book["title"]
@@ -320,7 +340,7 @@ if __name__ == "__main__":
         print("help: cache cleared; open Help from the Bandje menu to load the current book")
     elif len(sys.argv) == 3 and sys.argv[1] == "web":
         web(sys.argv[2])
-    elif len(sys.argv) == 3 and sys.argv[1] == "build":
-        build(sys.argv[2])
+    elif len(sys.argv) in (3, 4) and sys.argv[1] == "build":
+        build(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None)
     else:
         sys.exit(__doc__)

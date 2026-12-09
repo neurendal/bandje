@@ -1296,17 +1296,792 @@ def test_leaks():
     report("no leaked Bandje devices/taps", r.returncode == 0, last)
 
 
+# ---------------------------------------------------------------------------
+# App Store 1.1.1: the hotkey handoff to the notarized build and the shared settings, live, with two
+# processes on this Mac (docs/1.1.1-test-checklist.md). The App Store code path (APPSTORE) is built
+# as DEBUG into build/handoff/ under a test bundle id; the other build is a stand-in menu bar app
+# (scripts/dev/handoff-stub.swift) with its own test bundle id. Both never touch the user's Band·je:
+# test suite instead of the App Group, a stand-in ~/Music/Bandje under selftest/, test shortcuts on
+# F16-F19 (never ⌃⌥⌘R/D/M), no StoreKit (-purchaseState), no models, no microphone (a stand-in
+# recording). The user's own Band·je (App Store or notarized) is only looked at, never quit.
+
+HANDOFF_DIR = os.path.join(SELFTEST_DIR, "handoff")  # inside ~/Music: the sandboxed test app writes here
+HANDOFF_MUSIC = os.path.join(HANDOFF_DIR, "music")  # stands in for ~/Music/Bandje
+HANDOFF_MODELS = os.path.join(HANDOFF_DIR, "no-models")
+HANDOFF_BUILD = os.path.join(ROOT, "build", "handoff")
+# The test apps live inside ~/Music (selftest/): the sandboxed builds read the other build's version
+# from its bundle, which the sandbox allows there and in /Applications, not in the repo.
+HANDOFF_APPS = os.path.join(HANDOFF_DIR, "apps")
+AS_APP = os.path.join(HANDOFF_APPS, "BandjeAppStoreTest.app")
+STUB_APP = os.path.join(HANDOFF_APPS, "OtherBuildStub.app")
+POST_KEY = os.path.join(HANDOFF_BUILD, "post-key")
+AS_ID = "je.bandje.selftest.appstore"
+STUB_ID = "je.bandje.selftest.direct"
+OLD_AS_ID = "je.bandje.selftest.appstore110"  # a stand-in App Store 1.1.0 (does not hand over)
+OLD_STUB_APP = os.path.join(HANDOFF_APPS, "AppStore110Stub.app")
+DIRECT_APP = os.path.join(HANDOFF_APPS, "BandjeDirectTest.app")
+DIRECT_ID = "je.bandje.selftest.directbuild"
+DIRECT_DIR = os.path.join(HANDOFF_DIR, "direct")
+DIRECT_SUITE = "je.bandje.selftest.suite.direct"
+NOBODY_ID = "je.bandje.selftest.nobody"
+TEST_SUITE = "je.bandje.selftest.suite"
+REAL_IDS = ("com.neurendal.bandje", "je.bandje.mac")
+CCO = 4096 | 2048 | 256  # ⌃⌥⌘ as Carbon modifiers
+F16, F17, F18, F19, F15 = 106, 64, 79, 80, 113
+TEST_KEYS = {"record": [F16, CCO], "dictate": [F17, CCO], "mark": [F18, CCO]}
+_handoff = {"seq": {}, "built": None, "direct": None}
+
+
+def shortcut_plist(keys):
+    return {"keyCode": keys[0], "modifiers": keys[1]}
+
+
+def handoff_build():
+    """The App Store code path as DEBUG (`-DAPPSTORE`, own scratch path) in a test bundle, the stub,
+    and post-key. Once per run."""
+    if _handoff["built"] is not None:
+        return _handoff["built"]
+    _handoff["built"] = False
+    scratch = os.path.join(ROOT, ".build", "handoff")
+    r = run(["swift", "build", "-Xswiftc", "-DAPPSTORE", "--scratch-path", scratch], cwd=ROOT)
+    if r.returncode != 0:
+        report("handoff: build the App Store code path (DEBUG)", False, (r.stdout + r.stderr)[-1500:])
+        return False
+    bin_dir = run(["swift", "build", "-Xswiftc", "-DAPPSTORE", "--scratch-path", scratch, "--show-bin-path"], cwd=ROOT).stdout.strip()
+    shutil.rmtree(AS_APP, ignore_errors=True)
+    os.makedirs(HANDOFF_BUILD, exist_ok=True)
+    os.makedirs(os.path.join(AS_APP, "Contents", "MacOS"))
+    res = os.path.join(AS_APP, "Contents", "Resources")
+    os.makedirs(res)
+    shutil.copy2(os.path.join(bin_dir, "Bandje"), os.path.join(AS_APP, "Contents", "MacOS", "Bandje"))
+    with open(os.path.join(ROOT, "Resources", "Info.plist"), "rb") as f:
+        info = plistlib.load(f)
+    info["CFBundleIdentifier"] = AS_ID
+    info.pop("BandjeAppGroup", None)  # never the real App Group: the test suite instead
+    with open(os.path.join(AS_APP, "Contents", "Info.plist"), "wb") as f:
+        plistlib.dump(info, f)
+    loc = os.path.join(ROOT, "Resources", "Localization")
+    for lproj in os.listdir(loc):
+        if lproj.endswith(".lproj"):
+            shutil.copytree(os.path.join(loc, lproj), os.path.join(res, lproj))
+    r = run(["codesign", "--force", "--sign", "-", "--entitlements", os.path.join(ROOT, "Resources", "Bandje.entitlements"),
+             "--timestamp=none", AS_APP])
+    if r.returncode != 0:
+        report("handoff: sign the test app", False, r.stderr)
+        return False
+    shutil.rmtree(STUB_APP, ignore_errors=True)
+    os.makedirs(os.path.join(STUB_APP, "Contents", "MacOS"))
+    r = run(["swiftc", "-O", os.path.join(ROOT, "scripts", "dev", "handoff-stub.swift"),
+             "-o", os.path.join(STUB_APP, "Contents", "MacOS", "OtherBuildStub")])
+    if r.returncode != 0:
+        report("handoff: build the stub", False, r.stderr[-1500:])
+        return False
+    with open(os.path.join(STUB_APP, "Contents", "Info.plist"), "wb") as f:
+        plistlib.dump({"CFBundleIdentifier": STUB_ID, "CFBundleExecutable": "OtherBuildStub", "CFBundleName": "OtherBuildStub",
+                       "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.1.1", "CFBundleVersion": "1",
+                       "LSUIElement": True, "LSMinimumSystemVersion": "15.0"}, f)
+    run(["codesign", "--force", "--sign", "-", STUB_APP])
+    # The same stub as an App Store 1.1.0 for the notarized build's notice (A10).
+    shutil.rmtree(OLD_STUB_APP, ignore_errors=True)
+    shutil.copytree(STUB_APP, OLD_STUB_APP)
+    with open(os.path.join(OLD_STUB_APP, "Contents", "Info.plist"), "rb") as f:
+        info = plistlib.load(f)
+    info.update({"CFBundleIdentifier": OLD_AS_ID, "CFBundleShortVersionString": "1.1.0"})
+    with open(os.path.join(OLD_STUB_APP, "Contents", "Info.plist"), "wb") as f:
+        plistlib.dump(info, f)
+    run(["codesign", "--force", "--sign", "-", OLD_STUB_APP])
+    r = run(["swiftc", "-O", os.path.join(ROOT, "scripts", "dev", "post-key.swift"), "-o", POST_KEY])
+    if r.returncode != 0:
+        report("handoff: build post-key", False, r.stderr[-1500:])
+        return False
+    _handoff["built"] = True
+    return True
+
+
+def alive(pid):
+    out = run(["ps", "-p", str(pid), "-o", "stat="]).stdout.strip()
+    return out != "" and not out.startswith("Z")
+
+
+def pids_of(bundle_id):
+    """Running processes with that bundle id (lsappinfo), for looking only."""
+    out = run(["lsappinfo", "find", "bundleid=" + bundle_id]).stdout
+    pids = []
+    for asn in out.split():
+        if asn.startswith("ASN:"):
+            info = run(["lsappinfo", "info", "-only", "pid", asn]).stdout
+            digits = "".join(c for c in info.split("=")[-1] if c.isdigit())
+            if digits:
+                pids.append(int(digits))
+    return pids
+
+
+def wait_for(read, pred, timeout=10.0):
+    """Polls `read()` until `pred(value)`; returns (value, seconds) or (last value, None)."""
+    t0 = time.time()
+    last = None
+    while time.time() - t0 < timeout:
+        last = read()
+        if last is not None and pred(last):
+            return last, time.time() - t0
+        time.sleep(0.05)
+    return last, None
+
+
+def as_state(d=HANDOFF_DIR):
+    try:
+        with open(os.path.join(d, "state.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def direct_state():
+    return as_state(DIRECT_DIR)
+
+
+def base_seed(**more):
+    """A known start: this test app's own defaults and the test suite cleared, no welcome, no window,
+    no permission check at launch, the recording notice seen, the test shortcuts, settings moved."""
+    seed = {"clearStandard": True, "clearSuite": True,
+            "standard": {"onboardingVersion": 1, "lastLaunchedBuild": "1", "prefsMovedToAppGroup": True,
+                         "outputPathPublished": True},
+            "suite": {"showWindowAtLaunch": False, "permissionsCheckAtLaunch": False, "recordingNoticeShown": True,
+                      **{"shortcut." + k: shortcut_plist(v) for k, v in TEST_KEYS.items()}}}
+    for key, value in more.items():
+        if isinstance(value, dict) and isinstance(seed.get(key), dict):
+            seed[key].update(value)
+        else:
+            seed[key] = value
+    return seed
+
+
+def as_launch(seed=None, other=STUB_ID, extra=(), lang=True, expect_state=True, app=AS_APP, d=HANDOFF_DIR,
+              suite=TEST_SUITE):
+    """Starts a test app (the App Store one unless `app`; in the background, as at login) with its
+    own state folder `d`; waits for its first state."""
+    for path in (d, HANDOFF_MUSIC, HANDOFF_MODELS):
+        os.makedirs(path, exist_ok=True)
+    for name in ("state.json", "cmd.json", "seed.json"):
+        try:
+            os.remove(os.path.join(d, name))
+        except OSError:
+            pass
+    if seed is not None:
+        with open(os.path.join(d, "seed.json"), "w") as f:
+            json.dump(seed, f)
+    _handoff["seq"][d] = 0
+    args = ["--selftest-handoff", d, "--selftest-suite", suite, "--selftest-music-dir", HANDOFF_MUSIC,
+            "--selftest-model-dir", HANDOFF_MODELS, "-purchaseState", "unlimited"]
+    if other:
+        args += ["--selftest-other-build", other]
+    run(["open", "-n", "-g", app, "--args", *(LANG_ARGS if lang else []), *args, *extra])
+    if not expect_state:
+        return None
+    state, _ = wait_for(lambda: as_state(d), lambda s: True, timeout=30)
+    return state
+
+
+def as_cmd(do, timeout=10, d=HANDOFF_DIR, **more):
+    _handoff["seq"][d] = _handoff["seq"].get(d, 0) + 1
+    seq = _handoff["seq"][d]
+    tmp = os.path.join(d, "cmd.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump({"seq": seq, "do": do, **more}, f)
+    os.replace(tmp, os.path.join(d, "cmd.json"))
+    if do == "quit":
+        return None
+    state, _ = wait_for(lambda: as_state(d), lambda s: s.get("seq") == seq, timeout=timeout)
+    return state
+
+
+def as_quit(state, d=HANDOFF_DIR):
+    pid = (state or {}).get("pid")
+    if not pid:
+        return
+    as_cmd("quit", d=d)
+    _, t = wait_for(lambda: alive(pid), lambda a: not a, timeout=10)
+    if t is None and alive(pid):
+        try:
+            os.kill(pid, 15)  # our own test process only
+        except ProcessLookupError:
+            return
+        wait_for(lambda: alive(pid), lambda a: not a, timeout=5)
+
+
+STUB_STATE = os.path.join(HANDOFF_DIR, "stub.json")
+
+
+def stub_state():
+    try:
+        with open(STUB_STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def stub_launch(how="open", register=None, app=STUB_APP):
+    """The other build's stand-in: `open` (activating, as from Finder), `open-g` (background, as a
+    login item) or `exec` (the binary without LaunchServices' launch). Returns its pid."""
+    try:
+        os.remove(STUB_STATE)
+    except OSError:
+        pass
+    args = ["--state", STUB_STATE]
+    if register:
+        args += ["--register", ",".join("%s:%d:%d" % (n, k[0], k[1]) for n, k in register.items())]
+    if how == "exec":
+        subprocess.Popen([os.path.join(STUB_APP, "Contents", "MacOS", "OtherBuildStub"), *args],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        run(["open", "-n", *(["-g"] if how == "open-g" else []), app, "--args", *args])
+    s, _ = wait_for(stub_state, lambda s: bool(s.get("pid")), timeout=15)
+    return (s or {}).get("pid")
+
+
+def stub_quit(pid):
+    if pid and alive(pid):
+        try:
+            os.kill(pid, 15)  # our own stub only
+        except ProcessLookupError:
+            return
+        wait_for(lambda: alive(pid), lambda a: not a, timeout=10)
+
+
+def registered_keys(state):
+    return {k: v for k, v in (state or {}).get("registered", {}).items()}
+
+
+def is_released(s):
+    return s.get("released") is True and s.get("statusItemVisible") is False and not s.get("registered")
+
+
+def is_taken_back(s, keys=TEST_KEYS, mark=False):
+    want = {"record": keys["record"], "dictate": keys["dictate"]}
+    if mark:
+        want["mark"] = keys["mark"]
+    return s.get("released") is False and s.get("statusItemVisible") is True and s.get("registered") == want
+
+
+def handoff_cleanup():
+    """No test process left behind (only ours: by test bundle id)."""
+    for bid in (AS_ID, STUB_ID, OLD_AS_ID, DIRECT_ID):
+        for pid in pids_of(bid):
+            try:
+                os.kill(pid, 15)
+            except ProcessLookupError:
+                pass  # quit just now; LaunchServices still listed it
+    time.sleep(0.5)
+
+
+def handoff_safety_snapshot():
+    """The user's own Band·je processes, to check they are untouched at the end."""
+    return {bid: sorted(pids_of(bid)) for bid in REAL_IDS}
+
+
+def test_handoff():
+    """Checklist A1-A9 (App Store side) live: the App Store code path hands its shortcuts and menu bar
+    item to the other build while that runs, in every start order and launch style."""
+    if not handoff_build():
+        return
+    before = handoff_safety_snapshot()
+    handoff_cleanup()
+
+    # Safety first: the test app refuses the real settings suite (exits before writing anything).
+    for name in ("state.json", "cmd.json", "seed.json"):
+        try:
+            os.remove(os.path.join(HANDOFF_DIR, name))
+        except OSError:
+            pass
+    run(["open", "-n", "-g", AS_APP, "--args", "--selftest-handoff", HANDOFF_DIR, "--selftest-suite",
+         "KKWHW59YC3.je.bandje.shared", "--selftest-music-dir", HANDOFF_MUSIC])
+    time.sleep(2)
+    report("handoff safety: refuses the real App Group suite", as_state() is None and not pids_of(AS_ID),
+           "state written" if as_state() else "")
+    handoff_cleanup()
+
+    # A1/A2: App Store build running alone, then the other build starts (from Finder) and quits.
+    for how, extra, label in (("open", (), "from Finder"), ("open-g", (), "in the background (login item)"),
+                              ("exec", (), "without LaunchServices' launch"),
+                              ("open-g", ("--selftest-no-workspace-notifications",), "KVO only, no NSWorkspace notifications")):
+        s = as_launch(base_seed(), extra=extra)
+        ok = s is not None and is_taken_back(s) and not s.get("alerts")
+        report("handoff A1 [%s]: alone, the test shortcuts are registered and the item shows" % label, ok, json.dumps(s and {
+            k: s.get(k) for k in ("released", "statusItemVisible", "registered", "alerts", "storeIsSuite", "suite")}))
+        stub = stub_launch(how)
+        s, t = wait_for(as_state, is_released, timeout=8)
+        report("handoff A1 [%s]: other build starts -> shortcuts released, item hidden" % label, t is not None,
+               "after %.2f s" % t if t is not None else json.dumps(s))
+        stub_quit(stub)
+        s, t = wait_for(as_state, is_taken_back, timeout=8)
+        report("handoff A2 [%s]: other build quits -> shortcuts and item back" % label, t is not None,
+               "after %.2f s" % t if t is not None else json.dumps(s))
+        if label == "from Finder":
+            s = as_cmd("press", id="record")
+            report("handoff A2: the record shortcut's handler records again", s and s.get("pressed") == [True] and s.get("recording") is True,
+                   json.dumps(s and {"pressed": s.get("pressed"), "recording": s.get("recording")}))
+            s = as_cmd("press", id="record")
+            s = as_cmd("record") if s and s.get("recording") else s
+        report("handoff [%s]: no alert shown" % label, s is not None and not s.get("alerts"), json.dumps(s and s.get("alerts")))
+        as_quit(s)
+
+    # A4 + A8: the other build first, then the App Store build: nothing registered from its first
+    # state on, no alert; recording from the window works; the other quits during that recording.
+    stub = stub_launch("open-g")
+    s = as_launch(base_seed())
+    report("handoff A4: other build first -> App Store build starts released, item hidden, no alert",
+           s is not None and is_released(s) and not s.get("alerts"), json.dumps(s and {
+               k: s.get(k) for k in ("released", "statusItemVisible", "registered", "alerts", "otherSeen")}))
+    s = as_cmd("record")
+    report("handoff A4/A8: recording from the window while handed off, nothing registered (not even mark)",
+           s is not None and s.get("recording") is True and is_released(s), json.dumps(s and {
+               k: s.get(k) for k in ("recording", "released", "registered", "statusItemVisible")}))
+    stub_quit(stub)
+    s, t = wait_for(as_state, lambda s: is_taken_back(s, mark=True), timeout=8)
+    report("handoff A8: other build quits during that recording -> item back, record, dictate and mark registered",
+           t is not None, "after %.2f s" % t if t is not None else json.dumps(s))
+    s = as_cmd("press", id="mark")
+    report("handoff A8: the mark shortcut's handler marks", s is not None and s.get("marks") == 1 and s.get("pressed") == [True],
+           json.dumps(s and {"marks": s.get("marks"), "pressed": s.get("pressed")}))
+    s = as_cmd("record")
+    report("handoff A8: stop -> mark unregistered again", s is not None and is_taken_back(s), json.dumps(s and s.get("registered")))
+    as_quit(s)
+
+    # A run that ended handed off (item hidden) is followed by a launch without the other build:
+    # the item shows again (macOS may remember a hidden status item).
+    stub = stub_launch("open-g")
+    s = as_launch(base_seed())
+    as_quit(s)
+    stub_quit(stub)
+    s = as_launch(None)
+    report("handoff: quit while handed off, next launch alone -> item visible, shortcuts registered",
+           s is not None and is_taken_back(s), json.dumps(s and {k: s.get(k) for k in ("statusItemVisible", "registered")}))
+    as_quit(s)
+
+    # A6: a recording runs in the App Store build when the other build starts: it keeps its
+    # shortcuts and item until the recording stops (here by its own record shortcut), then lets go.
+    s = as_launch(base_seed())
+    s = as_cmd("record")
+    stub = stub_launch("open")
+    time.sleep(1.5)
+    s = as_state()
+    report("handoff A6: recording when the other build starts -> item stays, record/dictate/mark stay registered",
+           s is not None and s.get("otherRunning") is True and is_taken_back(s, mark=True) and s.get("busy") is True,
+           json.dumps(s and {k: s.get(k) for k in ("otherRunning", "busy", "released", "registered", "statusItemVisible")}))
+    s = as_cmd("press", id="record")
+    s, t = wait_for(as_state, lambda s: is_released(s) and s.get("recording") is False, timeout=5)
+    report("handoff A6: the record shortcut stops it here, then everything is released at once", t is not None,
+           "after %.2f s" % t if t is not None else json.dumps(s))
+    stub_quit(stub)
+    wait_for(as_state, is_taken_back, timeout=8)
+
+    # A7 (hold to talk, a stand-in dictation without microphone): held when the other build starts,
+    # the dictation keeps the shortcuts (its key-up must arrive here); releasing finishes it, then
+    # everything is released.
+    s = as_cmd("press", id="dictate")
+    started = s is not None and s.get("dictating") is True
+    stub = stub_launch("open-g")
+    time.sleep(1.0)
+    s = as_state()
+    held = started and s is not None and s.get("dictating") is True and s.get("busy") is True and is_taken_back(s)
+    s = as_cmd("release", id="dictate")
+    s2, t = wait_for(as_state, lambda s: is_released(s) and s.get("dictating") is False, timeout=4)
+    report("handoff A7: a held dictation keeps the shortcuts when the other build starts; the release ends it, then released",
+           held and t is not None, "held %s, released after %s s: %s" % (held, t and round(t, 2), json.dumps(s2 and {
+               k: s2.get(k) for k in ("dictating", "released", "registered", "statusItemVisible")})))
+    stub_quit(stub)
+    wait_for(as_state, is_taken_back, timeout=8)
+
+    # A7 (the part without a microphone): the ⌘V hint after a dictation keeps the shortcuts for its
+    # 3 seconds, then they are released.
+    s = as_cmd("paste-hint")
+    stub = stub_launch("open-g")
+    time.sleep(1.0)
+    s = as_state()
+    held = s is not None and s.get("pasteHint") is True and is_taken_back(s)
+    s2, t = wait_for(as_state, is_released, timeout=6)
+    report("handoff A7: the ⌘V hint holds the handoff, released when it ends (~3 s)", held and t is not None,
+           "held: %s, released %.2f s after the 1 s look" % (held, t) if t is not None else json.dumps(s2))
+    stub_quit(stub)
+    s, _ = wait_for(as_state, is_taken_back, timeout=8)
+    as_quit(s)
+
+    # A9: a shortcut changed in Settings while handed off is saved, not registered, no alert; it
+    # works once the other build quits.
+    stub = stub_launch("open-g")
+    s = as_launch(base_seed())
+    new_record = [F19, CCO]
+    s = as_cmd("set-shortcuts", shortcuts={"record": new_record})
+    report("handoff A9: changed while handed off -> saved, nothing registered, no alert",
+           s is not None and is_released(s) and s.get("shortcuts", {}).get("record") == new_record
+           and s.get("suiteValues", {}).get("shortcut.record") == shortcut_plist(new_record) and not s.get("alerts"),
+           json.dumps(s and {k: s.get(k) for k in ("registered", "shortcuts", "alerts")}))
+    stub_quit(stub)
+    keys = dict(TEST_KEYS, record=new_record)
+    s, t = wait_for(as_state, lambda s: is_taken_back(s, keys=keys), timeout=8)
+    report("handoff A9: other build quits -> the new record shortcut is registered", t is not None, json.dumps(s and s.get("registered")))
+    s = as_cmd("press", id="record")
+    report("handoff A9: and records", s is not None and s.get("recording") is True, json.dumps(s and s.get("recording")))
+    s = as_cmd("record")
+    as_quit(s)
+
+    # The real bundle id: with the user's notarized Band·je (je.bandje.mac) running, the App Store
+    # code path starts handed off. Only looked at, never quit.
+    if pids_of("je.bandje.mac"):
+        s = as_launch(base_seed(), other=None)
+        report("handoff [real je.bandje.mac running]: the App Store code path starts released, no alert",
+               s is not None and is_released(s) and not s.get("alerts"), json.dumps(s and {
+                   k: s.get(k) for k in ("released", "registered", "statusItemVisible", "otherSeen", "alerts")}))
+        as_quit(s)
+        skip("handoff [real je.bandje.mac]: quit and start", "the user's own notarized Band·je runs; never quit by a test (stand-in id used above)")
+    else:
+        skip("handoff [real je.bandje.mac running]", "the notarized Band·je does not run now; covered with the stand-in id above")
+
+    # A5: macOS and two apps with the same shortcut. Both register (does macOS refuse the second?),
+    # and with Accessibility a real key press shows which app gets it.
+    stub = stub_launch("open-g", register=TEST_KEYS)
+    s = as_launch(base_seed(), other=NOBODY_ID)
+    st = stub_state() or {}
+    report("handoff A5 (macOS): the same shortcut registers in two apps without an error",
+           st.get("registered", {}).get("record") == 0 and s is not None and s.get("registered", {}).get("record") == TEST_KEYS["record"]
+           and not s.get("alerts"), "stub %s, app %s, alerts %s" % (st.get("registered"), s and s.get("registered"), s and s.get("alerts")))
+    probe = run([POST_KEY, str(F16), str(CCO)])
+    if probe.returncode == 2:
+        skip("handoff A5: a real ⌃⌥⌘F16 press reaches only the newest registration (no double recording)",
+             "this process may not post key events (System Settings > Privacy > Accessibility for the terminal); not faked")
+    else:
+        time.sleep(0.5)
+        s = as_state() or {}
+        st = stub_state() or {}
+        got_app, got_stub = s.get("recording") is True, "record" in st.get("presses", [])
+        report("handoff A5 (macOS): one press reaches exactly one app (the newest registration, the App Store test app)",
+               got_app and not got_stub, "app recording %s, stub presses %s" % (got_app, st.get("presses")))
+        if got_app:
+            as_cmd("record")
+    as_quit(s)
+    stub_quit(stub)
+
+    handoff_cleanup()
+    after = handoff_safety_snapshot()
+    report("handoff safety: the user's own Band·je processes untouched", before == after, "%s -> %s" % (before, after))
+
+
+def direct_build():
+    """The notarized build's code path (DIRECT) as DEBUG under a test bundle id, without signing by
+    Xcode (ad-hoc, sandboxed), without the App Group and without Sparkle's feed: Direct/project.yml
+    with build settings from the command line, its own Info.plist and derived data in build/handoff/."""
+    if _handoff["direct"] is not None:
+        return _handoff["direct"]
+    _handoff["direct"] = False
+    if os.environ.get("HANDOFF_DIRECT_PREBUILT") and os.path.isdir(DIRECT_APP):
+        _handoff["direct"] = handoff_build()
+        return _handoff["direct"]
+    if not handoff_build():
+        return False
+    if not os.path.exists(os.path.join(ROOT, "Direct", "project.yml")):
+        skip("handoff direct", "no Direct/ here (the notarized build's sources are private)")
+        return False
+    if not shutil.which("xcodegen"):
+        skip("handoff direct: build", "xcodegen missing")
+        return False
+    plist = os.path.join(HANDOFF_BUILD, "direct-Info.plist")
+    with open(os.path.join(ROOT, "Resources", "Info.plist"), "rb") as f:
+        info = plistlib.load(f)
+    info["CFBundleIdentifier"] = "$(PRODUCT_BUNDLE_IDENTIFIER)"
+    info["BandjeAppGroup"] = ""  # never the real App Group
+    with open(plist, "wb") as f:
+        plistlib.dump(info, f)
+    r = run(["xcodegen", "generate", "--spec", os.path.join("Direct", "project.yml"), "--quiet"], cwd=ROOT)
+    if r.returncode != 0:
+        report("handoff direct: xcodegen", False, r.stderr[-800:])
+        return False
+    packages = os.path.join(HANDOFF_BUILD, "direct-sp")
+    cached = os.path.join(ROOT, "build", "direct-dd", "SourcePackages")
+    resolve = []
+    if not os.path.isdir(packages) and os.path.isdir(cached):
+        run(["cp", "-Rc", cached, packages])
+    if os.path.isdir(packages):
+        resolve = ["-disableAutomaticPackageResolution"]
+    r = run(["xcodebuild", "-project", os.path.join("Direct", "Bandje.xcodeproj"), "-scheme", "Bandje", "-configuration", "Debug",
+             "-derivedDataPath", os.path.join(HANDOFF_BUILD, "direct-dd"), "-clonedSourcePackagesDirPath", packages, *resolve,
+             "PRODUCT_BUNDLE_IDENTIFIER=" + DIRECT_ID, "BANDJE_APP_GROUP=", "CODE_SIGNING_ALLOWED=NO", "INFOPLIST_FILE=" + plist,
+             "build"], cwd=ROOT)
+    if r.returncode != 0:
+        report("handoff direct: build the notarized code path (DEBUG)", False, "\n".join(
+            l for l in (r.stdout + r.stderr).splitlines() if "error" in l)[-1500:])
+        return False
+    shutil.rmtree(DIRECT_APP, ignore_errors=True)
+    shutil.copytree(os.path.join(HANDOFF_BUILD, "direct-dd", "Build", "Products", "Debug", "Bandje.app"), DIRECT_APP, symlinks=True)
+    for fw in glob_frameworks(DIRECT_APP):
+        run(["codesign", "--force", "--deep", "--sign", "-", fw])
+    r = run(["codesign", "--force", "--sign", "-", "--entitlements", os.path.join(ROOT, "Resources", "Bandje.entitlements"),
+             "--timestamp=none", DIRECT_APP])
+    if r.returncode != 0:
+        report("handoff direct: sign the test app", False, r.stderr)
+        return False
+    _handoff["direct"] = True
+    return True
+
+
+def glob_frameworks(app):
+    fw = os.path.join(app, "Contents", "Frameworks")
+    return [os.path.join(fw, n) for n in sorted(os.listdir(fw))] if os.path.isdir(fw) else []
+
+
+def test_handoff_direct():
+    """Checklist A5 and A10 live from the notarized build's side (DIRECT code path, DEBUG, test id),
+    with the App Store code path as the other build: it says nothing about App Store 1.1.1, warns
+    about 1.1.0, and registers its shortcuts again when the App Store build starts, quits or lets go."""
+    if not direct_build():
+        return
+    before = handoff_safety_snapshot()
+    handoff_cleanup()
+
+    def dlaunch(other):
+        return as_launch(base_seed(), other=other, app=DIRECT_APP, d=DIRECT_DIR, suite=DIRECT_SUITE)
+
+    def holds(s):
+        return s is not None and s.get("registered") == {"record": TEST_KEYS["record"], "dictate": TEST_KEYS["dictate"]}
+
+    def again(s):
+        return (s or {}).get("registeredAgain", 0)
+
+    # A10: App Store 1.1.1 running -> no notice; App Store 1.1.0 -> the notice as before.
+    stub = stub_launch("open-g")
+    d = dlaunch(STUB_ID)
+    report("handoff A10: App Store 1.1.1 running -> the notarized build says nothing, holds its shortcuts",
+           d is not None and d.get("direct") is True and not d.get("alerts") and holds(d),
+           json.dumps(d and {k: d.get(k) for k in ("direct", "alerts", "registered")}))
+    time.sleep(2.5)  # the re-registration 2 s after launch, then look for sockets
+    d = direct_state()
+    report("handoff direct: no network in the handoff selftest (no Sparkle, license or model download)",
+           d is not None and no_network(d["pid"]), run(["lsof", "-i", "-a", "-p", str((d or {}).get("pid", 0))]).stdout.strip())
+    as_quit(d, d=DIRECT_DIR)
+    stub_quit(stub)
+    old = stub_launch("open-g", app=OLD_STUB_APP)
+    d = dlaunch(OLD_AS_ID)
+    report("handoff A10: App Store 1.1.0 running -> the notarized build shows its notice once",
+           d is not None and len(d.get("alerts", [])) == 1, json.dumps(d and d.get("alerts")))
+    as_quit(d, d=DIRECT_DIR)
+    stub_quit(old)
+
+    # A5 (a): the App Store build first, owning the shortcuts; then the notarized build: the App Store
+    # build lets go, the notarized build registers at launch and again 2 s later.
+    a = as_launch(base_seed(), other=DIRECT_ID)
+    first = a is not None and is_taken_back(a)
+    d = dlaunch(AS_ID)
+    a, t = wait_for(as_state, is_released, timeout=8)
+    d, t2 = wait_for(direct_state, lambda s: again(s) >= 1, timeout=5)
+    report("handoff A5a: App Store first, notarized started -> App Store lets go; notarized holds and registers again",
+           first and t is not None and t2 is not None and holds(d) and not d.get("alerts"),
+           "App Store released after %s s; registered again %s; %s" % (t and round(t, 2), again(d), json.dumps(d and d.get("registered"))))
+    # A5 (b): the App Store build quits while the notarized build runs: registers again, still holds.
+    n = again(d)
+    as_quit(a)
+    d, t = wait_for(direct_state, lambda s: again(s) > n, timeout=5)
+    report("handoff A5b: App Store build quits -> the notarized build registers again and holds its shortcuts",
+           t is not None and holds(d) and not d.get("alerts"), "after %s s, %s" % (t and round(t, 2), json.dumps(d and d.get("registered"))))
+    # The App Store build started while the notarized build runs: it starts released; the notarized
+    # build registers again on that start.
+    n = again(d)
+    a = as_launch(base_seed(), other=DIRECT_ID)
+    d, t = wait_for(direct_state, lambda s: again(s) > n, timeout=5)
+    report("handoff A5b: App Store started after the notarized build -> starts released, the notarized build registers again",
+           a is not None and is_released(a) and t is not None and holds(d), "App Store %s, again after %s s" % (
+               json.dumps(a and a.get("registered")), t and round(t, 2)))
+    as_quit(a)
+    as_quit(direct_state(), d=DIRECT_DIR)
+
+    # A6 (end): a recording in the App Store build when the notarized build starts; the App Store build
+    # lets go when it stops (no start or quit for the notarized build to notice); the notarized build
+    # registers again when it comes to the front.
+    a = as_launch(base_seed(), other=DIRECT_ID)
+    as_cmd("record")
+    d = dlaunch(AS_ID)
+    time.sleep(2.5)
+    a = as_state()
+    kept = a is not None and is_taken_back(a, mark=True)
+    as_cmd("record")
+    a, t = wait_for(as_state, is_released, timeout=5)
+    report("handoff A6: the App Store build kept its recording's shortcuts with the notarized build running, let go after the stop",
+           kept and t is not None, "kept %s, released after %s s" % (kept, t and round(t, 2)))
+    n = again(direct_state())
+    run(["open", DIRECT_APP])  # to the front, as a click on it would
+    d, active = wait_for(direct_state, lambda s: s.get("active") is True, timeout=4)
+    if active is None:
+        skip("handoff A6: the notarized build registers again when it comes to the front",
+             "macOS did not bring it to the front (another app has the focus; a background process may not activate apps)")
+    else:
+        d, t2 = wait_for(direct_state, lambda s: again(s) > n, timeout=5)
+        report("handoff A6: the notarized build registers again when it comes to the front", t2 is not None and holds(d),
+               "again after %s s, %s" % (t2 and round(t2, 2), json.dumps(d and d.get("registered"))))
+    as_quit(a)
+    as_quit(direct_state(), d=DIRECT_DIR)
+
+    handoff_cleanup()
+    after = handoff_safety_snapshot()
+    report("handoff direct safety: the user's own Band·je processes untouched", before == after, "%s -> %s" % (before, after))
+
+
+def test_sharedprefs():
+    """Checklist B1-B7 and B1b (App Store side) live in the sandbox: the one-time move into the
+    settings suite, the shared recordings folder, the language mirror."""
+    if not handoff_build():
+        return
+    before = handoff_safety_snapshot()
+    handoff_cleanup()
+    own_110 = {"micUID": "selftest-mic", "autoTranscribe": False, "AppleLanguages": ["de"],
+               **{"shortcut." + k: shortcut_plist(v) for k, v in TEST_KEYS.items()}}
+    custom_dictate = [F15, CCO | 512]
+    own_110["shortcut.dictate"] = shortcut_plist(custom_dictate)
+
+    # B1/B2: 1.1.0's own settings (custom dictation shortcut, microphone, language), and what the
+    # notarized build's first launch left in the suite (no shortcut: it never saves a default).
+    seed = {"clearStandard": True, "clearSuite": True,
+            "standard": {"onboardingVersion": 1, "lastLaunchedBuild": "1", **own_110},
+            "suite": {"showWindowAtLaunch": False, "permissionsCheckAtLaunch": False, "helpOpened": True}}
+    s = as_launch(seed, lang=False)
+    suite = (s or {}).get("suiteValues", {})
+    keys_ok = s is not None and s.get("registered", {}).get("dictate") == custom_dictate
+    report("sharedprefs B1/B2: the move copies 1.1.0's shortcut, microphone and settings into the suite",
+           suite.get("shortcut.dictate") == shortcut_plist(custom_dictate) and suite.get("micUID") == "selftest-mic"
+           and suite.get("autoTranscribe") is False and suite.get("helpOpened") is True,
+           json.dumps(suite))
+    report("sharedprefs B2: the language comes from 1.1.0's AppleLanguages (appLanguage = de)", suite.get("appLanguage") == "de", json.dumps(suite.get("appLanguage")))
+    report("sharedprefs B1: the custom dictation shortcut is the one registered", keys_ok, json.dumps(s and s.get("registered")))
+    report("sharedprefs B1/B2: moved once (prefsMovedToAppGroup)", (s or {}).get("standardValues", {}).get("prefsMovedToAppGroup") is True,
+           json.dumps((s or {}).get("standardValues", {}).get("prefsMovedToAppGroup")))
+    as_quit(s)
+    # Second launch: the other build changed the microphone meanwhile; the move does not run again.
+    s = as_launch({"suite": {"micUID": "other-build-mic"}}, lang=False)
+    report("sharedprefs B3: a setting the other build wrote wins at the next launch (no second move)",
+           (s or {}).get("suiteValues", {}).get("micUID") == "other-build-mic", json.dumps((s or {}).get("suiteValues", {}).get("micUID")))
+    as_quit(s)
+
+    # B3 language: the other build sets French -> AppleLanguages follows at the next launch; removed -> system.
+    s = as_launch({"suite": {"appLanguage": "fr"}}, lang=False)
+    report("sharedprefs B3: language chosen in the other build -> AppleLanguages [fr] here", (s or {}).get("appleLanguages") == ["fr"],
+           json.dumps((s or {}).get("appleLanguages")))
+    as_quit(s)
+    s = as_launch({"suiteRemove": ["appLanguage"]}, lang=False)
+    report("sharedprefs B3: language back to System in the other build -> AppleLanguages removed", (s or {}).get("appleLanguages") is None,
+           json.dumps((s or {}).get("appleLanguages")))
+    as_quit(s)
+
+    folders = os.path.join(HANDOFF_DIR, "folders")
+    shutil.rmtree(folders, ignore_errors=True)
+    chosen_110 = os.path.join(folders, "chosen-in-1.1.0")
+    in_music = os.path.join(folders, "in-music")
+    outside = os.path.join(HANDOFF_BUILD, "outside-music")
+    outside2 = os.path.join(HANDOFF_BUILD, "outside-music-2")
+    for d in (chosen_110, in_music, outside, outside2):
+        os.makedirs(d, exist_ok=True)
+
+    def folder_seed(suite=None, standard=None, bookmark=None, moved=True, published=True):
+        seed = base_seed()
+        seed["standard"].update({"prefsMovedToAppGroup": moved, "outputPathPublished": published, **(standard or {})})
+        seed["suite"].update(suite or {})
+        if bookmark:
+            seed["bookmark"] = bookmark
+        return seed
+
+    def summary(s):
+        if not s:
+            return "no state"
+        return json.dumps({k: s.get(k) for k in ("folderReachable", "chosen", "localDirectory", "panels", "alerts")}
+                          | {"outputPath": s.get("suiteValues", {}).get("outputPath"),
+                             "declined": s.get("standardValues", {}).get("outputPathDeclined"),
+                             "published": s.get("standardValues", {}).get("outputPathPublished")})
+
+    # B2 (folder): chosen in 1.1.0 (a bookmark, no shared path yet) -> its path is published once.
+    seed = folder_seed(bookmark=chosen_110, moved=False, published=False)
+    seed["standard"].pop("prefsMovedToAppGroup")
+    s = as_launch(seed)
+    report("sharedprefs B2: 1.1.0's chosen folder -> used, and outputPath in the suite",
+           s is not None and s.get("chosen") == chosen_110 and s["suiteValues"].get("outputPath") == chosen_110
+           and s["standardValues"].get("outputPathPublished") is True and not s.get("panels") and not s.get("alerts"), summary(s))
+    as_quit(s)
+
+    # B1b: the same, but the folder is missing at the first 1.1.1 launch (disk not connected), back at the next.
+    gone = os.path.join(folders, "on-a-disk")
+    os.makedirs(gone, exist_ok=True)
+    seed = folder_seed(bookmark=gone, moved=False, published=False)
+    seed["standard"].pop("prefsMovedToAppGroup")
+    s = as_launch(seed)  # makes the bookmark while the folder is there
+    as_quit(s)
+    shutil.rmtree(gone)
+    s = as_launch({"standard": {"outputPathPublished": False}, "suiteRemove": ["outputPath"]})
+    first = s is not None and s.get("folderReachable") is False and s["suiteValues"].get("outputPath") is None \
+        and not s["standardValues"].get("outputPathPublished") and len(s.get("alerts", [])) == 1 and not s.get("panels")
+    report("sharedprefs B1b: folder missing at the first launch -> the unreachable message, nothing published yet", first, summary(s))
+    as_quit(s)
+    os.makedirs(gone)
+    s = as_launch(None)
+    report("sharedprefs B1b: folder back at the next launch -> outputPath becomes that folder",
+           s is not None and s.get("folderReachable") is True and s["suiteValues"].get("outputPath") == gone
+           and s["standardValues"].get("outputPathPublished") is True, summary(s))
+    as_quit(s)
+
+    # B4: a folder outside ~/Music chosen in the other build -> the panel once; Cancel -> no alert, own
+    # folder or the default; no panel at the next launch; another folder -> the panel again.
+    s = as_launch(folder_seed(suite={"outputPath": outside}))
+    report("sharedprefs B4: folder outside ~/Music from the other build -> the panel once, Cancel: default folder, no alert",
+           s is not None and s.get("panels") == [outside] and s.get("folderReachable") is True and s.get("chosen") is None
+           and not s.get("alerts") and s["standardValues"].get("outputPathDeclined") == outside, summary(s))
+    as_quit(s)
+    s = as_launch(None)
+    report("sharedprefs B4: no panel at the next launch", s is not None and s.get("panels") == [] and not s.get("alerts"), summary(s))
+    as_quit(s)
+    s = as_launch({"suite": {"outputPath": outside2}})
+    report("sharedprefs B4: another folder chosen in the other build -> the panel again",
+           s is not None and s.get("panels") == [outside2] and not s.get("alerts"), summary(s))
+    as_quit(s)
+    s = as_launch(folder_seed(suite={"outputPath": outside}, bookmark=in_music))
+    report("sharedprefs B4: Cancel with an own folder -> this build's own folder",
+           s is not None and s.get("panels") == [outside] and s.get("chosen") == in_music and not s.get("alerts"), summary(s))
+    as_quit(s)
+
+    # B5: a folder inside ~/Music (not ~/Music/Bandje) -> used without a panel.
+    s = as_launch(folder_seed(suite={"outputPath": in_music}))
+    report("sharedprefs B5: folder inside ~/Music from the other build -> used without a panel",
+           s is not None and s.get("chosen") == in_music and s.get("panels") == [] and s.get("folderReachable") is True and not s.get("alerts"),
+           summary(s))
+    as_quit(s)
+
+    # B6: the folder is on a disk that is not connected -> "Opnamemap niet bereikbaar", no panel.
+    missing = "/Volumes/BandjeSelftestNotConnected/Opnames"
+    s = as_launch(folder_seed(suite={"outputPath": missing}))
+    report("sharedprefs B6: folder on a disconnected disk -> unreachable message, no panel",
+           s is not None and s.get("folderReachable") is False and s.get("panels") == [] and len(s.get("alerts", [])) == 1, summary(s))
+    as_quit(s)
+
+    # B7: reset to ~/Music/Bandje in the other build -> the default here, without a panel, even with an own folder.
+    s = as_launch(folder_seed(suite={"outputPath": HANDOFF_MUSIC}, bookmark=in_music))
+    report("sharedprefs B7: reset to ~/Music/Bandje in the other build -> the default here, no panel",
+           s is not None and s.get("chosen") is None and s.get("panels") == [] and s.get("folderReachable") is True
+           and s.get("localDirectory") == HANDOFF_MUSIC and not s.get("alerts"), summary(s))
+    as_quit(s)
+
+    handoff_cleanup()
+    shutil.rmtree(folders, ignore_errors=True)
+    for d in (outside, outside2):
+        shutil.rmtree(d, ignore_errors=True)
+    after = handoff_safety_snapshot()
+    report("sharedprefs safety: the user's own Band·je processes untouched", before == after, "%s -> %s" % (before, after))
+
+
 def main():
     tests = sys.argv[1:] or ["static", "record", "lr", "outputdir", "rebuild", "kill", "diskfull",
                              "nomodels", "transcribe", "crosstalk", "english",
-                             "group", "room", "onevoice", "memo", "nowho", "concurrent", "dictate", "languages", "summary", "help", "menu", "purchases", "micswitch", "leaks"]
+                             "group", "room", "onevoice", "memo", "nowho", "concurrent", "dictate", "languages", "summary", "help", "menu", "purchases", "micswitch", "handoff", "handoff-direct", "sharedprefs", "leaks"]
     for t in tests:
         {"static": test_static, "record": test_record, "lr": test_lr, "long": test_long,
          "outputdir": test_outputdir, "rebuild": test_rebuild, "kill": test_kill,
          "diskfull": test_diskfull, "nomodels": test_nomodels, "transcribe": test_transcribe,
          "crosstalk": test_crosstalk, "english": test_english, "group": test_group, "room": test_room,
          "onevoice": test_onevoice, "memo": test_memo, "nowho": test_nowho,
-         "concurrent": test_concurrent, "dictate": test_dictate, "languages": test_languages, "summary": test_summary, "help": test_help, "menu": test_menu, "purchases": test_purchases, "micswitch": test_micswitch, "leaks": test_leaks}[t]()
+         "concurrent": test_concurrent, "dictate": test_dictate, "languages": test_languages, "summary": test_summary, "help": test_help, "menu": test_menu, "purchases": test_purchases, "micswitch": test_micswitch, "handoff": test_handoff,
+         "handoff-direct": test_handoff_direct, "sharedprefs": test_sharedprefs, "leaks": test_leaks}[t]()
     failed = [r for r in results if not r[1]]
     # Repeat what failed at the end and keep the whole run: a flaky check stays findable when only
     # the last lines were read.

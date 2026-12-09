@@ -3,6 +3,8 @@ import AVFoundation
 import BandjeKit
 import Foundation
 import Observation
+import PhotosUI
+import SwiftUI
 import Synchronization
 
 /// Per-recording metadata that is not the transcript: `<folder>/.bandje.json` (hidden, moves with
@@ -190,6 +192,9 @@ struct Recording: Identifiable, Hashable, Sendable {
     /// The audio is on this device. False for a recording from another device whose audio is still
     /// in iCloud: it downloads when it is played or transcribed (docs/icloud-sync.md).
     var audioIsLocal = true
+    /// The library folder this recording is in (`<root>/<folderName>/<title>/`), nil at the top
+    /// level (../specs/folders.md).
+    var folderName: String? = nil
     var id: URL { folder }
 
     /// The audio is the recorder's `.caf`, not converted (the disk was full, or the file is
@@ -216,6 +221,12 @@ enum Storage {
 
     /// iCloud Drive › Bandje while "Sync with iCloud" is on (set by `CloudSync`), else nil.
     static var cloud: URL? { cloudFolder.withLock { $0 } }
+
+    /// True when `url` is in the iCloud folder: deleting it there deletes it on every device.
+    static func isInCloud(_ url: URL) -> Bool {
+        guard let cloud else { return false }
+        return url.standardizedFileURL.path.hasPrefix(cloud.standardizedFileURL.path + "/")
+    }
     static func setCloud(_ url: URL?) { cloudFolder.withLock { $0 = url } }
     private static let cloudFolder = Mutex<URL?>(nil)
 
@@ -260,8 +271,11 @@ enum Storage {
         return candidate
     }
 
-    /// Creates `<dir>/<title>/` for a new recording and returns the `.caf` to write into.
-    static func newRecording(title: String, date: Date, in dir: URL = documents) throws -> URL {
+    /// Creates `<dir>/<title>/` for a new recording and returns the `.caf` to write into. `folder`:
+    /// inside that library folder of `root`, made (with marker and `color`) when missing (folders.md 10.4).
+    static func newRecording(title: String, date: Date, in root: URL = documents,
+                             folder: String? = nil, color: FolderColor = .none) throws -> URL {
+        let dir = try folder.map { try ensureFolder(named: $0, color: color, in: root) } ?? root
         let name = uniqueName(safeName(title), in: dir)
         let folder = dir.appending(path: name, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -336,13 +350,33 @@ enum Storage {
         }
     }
 
+    /// The recording folders directly in `dir`: directories, not reserved, not a library folder
+    /// (`.bandje-folder.json`). Whether one holds audio is `scan`'s business.
     static func recordingFolders(in dir: URL = documents) -> [URL] {
         let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
         return items.filter {
             (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
                 && !reserved.contains($0.lastPathComponent.lowercased())
+                && !FolderMeta.isFolder($0)
         }
         .map(canonical)
+    }
+
+    /// The library folders directly in `dir` (one level: never inside a folder).
+    static func folderDirectories(in dir: URL = documents) -> [URL] {
+        LibraryFolders.directories(in: dir)
+            .filter { LibraryFolders.classify($0, isRecording: { _ in false }) == .folder }
+            .map(canonical)
+    }
+
+    /// `folder` is a recording in one of `roots`: at the top level or inside a library folder.
+    static func isRecordingFolder(_ folder: URL, roots: [URL]) -> Bool {
+        let folder = canonical(folder)
+        guard !FolderMeta.isFolder(folder) else { return false }
+        let parent = folder.deletingLastPathComponent()
+        let rootPaths = Set(roots.map { canonical($0).path })
+        if rootPaths.contains(canonical(parent).path) { return true }
+        return FolderMeta.isFolder(parent) && rootPaths.contains(canonical(parent.deletingLastPathComponent()).path)
     }
 
     /// One spelling per recording folder, so `==` works everywhere (the recorder, the library, the
@@ -416,13 +450,14 @@ enum Storage {
         }
         for dir in dirs {
             let onThisDevice = dir.standardizedFileURL == local.standardizedFileURL
-            for folder in recordingFolders(in: dir)
+            // In a library folder only cover embeds (copies; the audio stays): imports never land there.
+            for (folder, inFolder) in allRecordingFolders(in: dir)
             where folder.standardizedFileURL != active?.standardizedFileURL && RecordingMeta.read(from: folder)?.recording != true {
                 let name = folder.lastPathComponent
                 var removedConverting = false
                 for entry in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
                     let embedding = entry.hasPrefix(".embedding-") && entry.hasSuffix(".m4a")
-                    let converting = onThisDevice && entry.hasPrefix("\(name).converting.")
+                    let converting = onThisDevice && inFolder == nil && entry.hasPrefix("\(name).converting.")
                     let file = folder.appending(path: entry)
                     guard embedding || converting, isOlder(file, than: age, now: now) else { continue }
                     if remove(file), converting { removedConverting = true }
@@ -511,6 +546,7 @@ enum Storage {
 
     /// Deletes a recording: its whole folder.
     static func delete(_ folder: URL) throws {
+        Diagnostics.log("delete: one recording\(isInCloud(folder) ? ", in iCloud" : "")")
         try coordinated(writing: folder, options: .forDeleting) { try FileManager.default.removeItem(at: $0) }
     }
 
@@ -599,18 +635,142 @@ enum Storage {
     /// taken there). Returns where it is now; on failure it stays on the iPhone. Not on the main
     /// thread (`setUbiquitous` may block).
     static func publish(_ folder: URL) -> URL {
-        guard let cloud, folder.deletingLastPathComponent().standardizedFileURL != cloud.standardizedFileURL else { return folder }
-        let target = cloud.appending(path: uniqueName(folder.lastPathComponent, in: cloud), directoryHint: .isDirectory)
+        publish(folder, cloud: cloud) { try FileManager.default.setUbiquitous(true, itemAt: $0, destinationURL: $1) }
+    }
+
+    /// `publish` with the iCloud folder and the move given (tests). A recording in a library
+    /// folder goes to the folder of the same name in iCloud, made there (with its colour) when
+    /// missing (../specs/folders.md).
+    static func publish(_ folder: URL, cloud: URL?, move: (URL, URL) throws -> Void) -> URL {
+        guard let cloud else { return folder }
+        let parent = folder.deletingLastPathComponent()
+        let cloudPath = canonical(cloud).path
+        if canonical(parent).path == cloudPath || canonical(parent.deletingLastPathComponent()).path == cloudPath { return folder }
+        var targetDir = cloud
+        if FolderMeta.isFolder(parent) {
+            guard let dir = try? ensureFolder(named: parent.lastPathComponent, color: FolderMeta.read(from: parent)?.color ?? FolderColor.none, in: cloud)
+            else { return folder }
+            targetDir = dir
+        }
+        let target = targetDir.appending(path: uniqueName(folder.lastPathComponent, in: targetDir), directoryHint: .isDirectory)
         do {
-            try FileManager.default.setUbiquitous(true, itemAt: folder, destinationURL: target)
+            try move(folder, target)
+            // Its local library folder, now holding nothing but its marker, goes: the folder lives
+            // on in iCloud, and an empty copy here would linger after a delete elsewhere.
+            if FolderMeta.isFolder(parent), LibraryFolders.isEmptyFolder(parent) {
+                try? FileManager.default.removeItem(at: parent)
+            }
             return target
         } catch {
             return folder
         }
     }
 
+    // MARK: Library folders (../specs/folders.md)
+
+    /// A safe folder name that no root uses yet (not by a folder, not by a recording): `name`,
+    /// `name 2`… Folders merge by name across roots, so a new one must be new everywhere.
+    static func newFolderName(_ name: String, roots: [URL]) -> String {
+        let base = safeName(name)
+        var candidate = base, n = 2
+        while roots.contains(where: { FileManager.default.fileExists(atPath: $0.appending(path: candidate).path) }) {
+            candidate = "\(base) \(n)"
+            n += 1
+        }
+        return candidate
+    }
+
+    /// `root/name` as a library folder: the existing one, or made with `color`. A recording of that
+    /// name in `root` gets the folder next to it as `name 2`.
+    static func ensureFolder(named name: String, color: FolderColor, in root: URL) throws -> URL {
+        // When a recording has that name: `name 2`, the same one every time (`LibraryFolders.destination`).
+        let place = LibraryFolders.destination(named: name, in: root)
+        if place.exists { return canonical(place.url) }
+        return canonical(try LibraryFolders.create(named: place.url.lastPathComponent, color: color, in: root))
+    }
+
+    /// Whether `recording` (a recording's folder) is inside one of `directories`, or in a library
+    /// folder of the same name in the other root (Documents while sync is on): a recording running
+    /// into a folder holds it (folders.md 10.4).
+    static func holdsRecording(_ directories: [URL], recording: URL?) -> Bool {
+        guard let parent = recording?.deletingLastPathComponent() else { return false }
+        if directories.contains(where: { canonical($0) == canonical(parent) }) { return true }
+        guard FolderMeta.isFolder(parent) else { return false }
+        return directories.contains { $0.lastPathComponent.lowercased() == parent.lastPathComponent.lowercased() }
+    }
+
+    /// Moves a recording into the folder `name` of its own `root` (made there when missing), or to
+    /// the top of `root` for nil. A taken name gets " 2", as a rename does; the files follow the
+    /// folder's new name. Returns the recording's new folder.
+    static func moveRecording(_ folder: URL, toFolder name: String?, color: FolderColor, root: URL) throws -> URL {
+        let targetDir = try name.map { try ensureFolder(named: $0, color: color, in: root) } ?? canonical(root)
+        guard canonical(folder.deletingLastPathComponent()) != targetDir else { return folder }
+        let old = folder.lastPathComponent
+        let newName = uniqueName(old, in: targetDir)
+        let target = targetDir.appending(path: newName, directoryHint: .isDirectory)
+        try move(folder, to: target)
+        if newName != old {
+            for file in try FileManager.default.contentsOfDirectory(atPath: target.path) where file.hasPrefix(old + ".") || file.hasPrefix(old + " ") {
+                try move(target.appending(path: file), to: target.appending(path: newName + file.dropFirst(old.count)))
+            }
+        }
+        return canonical(target)
+    }
+
+    /// Renames a library folder directory (the name must be free: `newFolderName`, or a change in
+    /// case) and sets its colour, in the marker and as Finder tag.
+    static func renameFolder(_ dir: URL, to name: String, color: FolderColor) throws -> URL {
+        let parent = dir.deletingLastPathComponent()
+        var target = canonical(dir)
+        if name != dir.lastPathComponent {
+            target = parent.appending(path: name, directoryHint: .isDirectory)
+            if name.lowercased() == dir.lastPathComponent.lowercased() {
+                let temp = parent.appending(path: ".rename-\(UUID().uuidString)", directoryHint: .isDirectory)
+                try move(dir, to: temp)
+                try move(temp, to: target)
+            } else {
+                try move(dir, to: target)
+            }
+        }
+        try FolderMeta(color: color).write(to: target)
+        try? FinderTag.apply(color, to: target)
+        return canonical(target)
+    }
+
+    /// The root (one of `roots`) a recording folder is in, at the top or inside a library folder.
+    static func root(of folder: URL, roots: [URL]) -> URL? {
+        let parent = canonical(folder.deletingLastPathComponent())
+        return roots.first { canonical($0) == parent || canonical($0) == canonical(parent.deletingLastPathComponent()) }
+    }
+
+    /// Every recording folder in `dir` with the library folder it is in (nil: the top).
+    static func allRecordingFolders(in dir: URL) -> [(folder: URL, folderName: String?)] {
+        recordingFolders(in: dir).map { ($0, nil) }
+            + folderDirectories(in: dir).flatMap { f in recordingFolders(in: f).map { ($0, Optional(f.lastPathComponent)) } }
+    }
+
+    /// Re-applies the Finder tag of every folder whose tag and marker disagree (a colour set on
+    /// another device, or a folder from before the tag).
+    static func syncFinderTags(in roots: [URL]) {
+        for root in roots {
+            for dir in folderDirectories(in: root) {
+                let color = FolderMeta.read(from: dir)?.color ?? FolderColor.none
+                if FinderTag.color(of: dir) != color { try? FinderTag.apply(color, to: dir) }
+            }
+        }
+    }
+
     /// All recordings in `dir`, newest first.
     static func scan(_ dir: URL = documents, except active: URL? = nil) -> [Recording] {
+        let top = scanRecordings(in: dir, except: active)
+        let inFolders = folderDirectories(in: dir).flatMap { folder in
+            scanRecordings(in: folder, except: active).map { var r = $0; r.folderName = folder.lastPathComponent; return r }
+        }
+        return (top + inFolders).sorted { $0.date > $1.date }
+    }
+
+    /// The recordings directly in `dir`.
+    private static func scanRecordings(in dir: URL, except active: URL?) -> [Recording] {
         recordingFolders(in: dir).compactMap { folder -> Recording? in
             guard folder.standardizedFileURL != active?.standardizedFileURL,
                   let audio = audioFile(in: folder) ?? unconvertedAudio(in: folder) else { return nil }
@@ -778,6 +938,8 @@ final class Library {
     static let shared = Library()
 
     private(set) var recordings: [Recording] = []
+    /// The library folders (../specs/folders.md), A–Z, merged by name across Documents and iCloud.
+    private(set) var folders: [LibraryFolder] = []
     /// Transcript text per recording folder, for search.
     private(set) var searchTexts: [URL: String] = [:]
     /// Imports in progress (the toolbar shows a spinner).
@@ -836,9 +998,11 @@ final class Library {
     /// files added via the Files app get their own folder first.
     private func rescan(except active: URL?) async {
         let cache = searchCache
-        let (recordings, texts, previews, newCache) = await Task.detached(priority: .userInitiated) {
+        let (recordings, folders, texts, previews, newCache) = await Task.detached(priority: .userInitiated) {
             Storage.adoptLooseFiles()
             let recordings = Storage.libraryFolders.flatMap { Storage.scan($0, except: active) }.sorted { $0.date > $1.date }
+            Storage.syncFinderTags(in: Storage.libraryFolders)
+            let folders = LibraryFolders.folders(in: Storage.libraryFolders)
             var texts: [URL: String] = [:], previews: [URL: String] = [:], newCache: [URL: CachedText] = [:]
             for recording in recordings {
                 guard let json = recording.transcript else { continue }
@@ -850,9 +1014,17 @@ final class Library {
                 texts[recording.folder] = entry.texts?.search
                 previews[recording.folder] = entry.texts?.preview
             }
-            return (recordings, texts, previews, newCache)
+            return (recordings, folders, texts, previews, newCache)
         }.value
         self.recordings = recordings
+        self.folders = folders
+        // How many recordings iCloud holds (a count, no names), for when it goes missing. Only a
+        // positive count is kept: right after launch iCloud may not have listed everything yet.
+        let sync = CloudSync.shared
+        if sync.isOn, sync.isAvailable, !sync.isUnreachable {
+            let inCloud = recordings.filter { Storage.isInCloud($0.folder) }.count
+            if inCloud > 0 { UserDefaults.standard.set(inCloud, forKey: CloudSync.seenKey) }
+        }
         searchTexts = texts
         self.previews = previews
         makeCovers()
@@ -938,12 +1110,23 @@ final class Library {
                               : date.formatted(.dateTime.day().month(.wide).year()))
     }
 
-    /// Recordings whose title or transcript contains `query` (all when it is empty).
-    func search(_ query: String) -> [Recording] {
+    /// The recordings in the folder `name` (case-insensitive, as folders merge), or at the top level for nil.
+    func recordings(inFolder name: String?) -> [Recording] {
+        recordings.filter { $0.folderName?.lowercased() == name?.lowercased() }
+    }
+
+    /// Recordings whose title or transcript contains `query` (all when it is empty), everywhere
+    /// (`inFolder` nil) or in one folder.
+    func search(_ query: String, inFolder folder: String? = nil) -> [Recording] {
+        Self.search(recordings, texts: searchTexts, query: query, inFolder: folder)
+    }
+
+    nonisolated static func search(_ recordings: [Recording], texts: [URL: String], query: String, inFolder folder: String?) -> [Recording] {
+        let scoped = folder.map { name in recordings.filter { $0.folderName?.lowercased() == name.lowercased() } } ?? recordings
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return recordings }
-        return recordings.filter {
-            $0.title.localizedStandardContains(q) || (searchTexts[$0.folder]?.localizedStandardContains(q) ?? false)
+        guard !q.isEmpty else { return scoped }
+        return scoped.filter {
+            $0.title.localizedStandardContains(q) || (texts[$0.folder]?.localizedStandardContains(q) ?? false)
         }
     }
 
@@ -966,6 +1149,7 @@ final class Library {
             Storage.recoverUnfinished(except: active)
         }.value
         await refresh(except: active)
+        Diagnostics.log("library: " + DiagnosticsReport.counts(recordings, folders: folders.count))
         watchDocuments()
         await pickUpInbox()
     }
@@ -973,19 +1157,22 @@ final class Library {
     /// Imports files (file picker, "Open in"). Returns the new recordings; failures go to
     /// `importErrors`.
     @discardableResult
-    func importFiles(_ urls: [URL]) async -> [Recording] {
+    /// `owned`: the files are our own temporary copies, moved rather than copied.
+    func importFiles(_ urls: [URL], owned: Bool = false) async -> [Recording] {
         importing += 1
         defer { importing -= 1 }
         var folders: [URL] = []
         for url in urls {
             // "Copy to Bandje" from apps without open-in-place lands in Documents/Inbox: ours to move.
-            let move = url.deletingLastPathComponent().standardizedFileURL
+            let move = owned || url.deletingLastPathComponent().standardizedFileURL
                 == Storage.documents.appending(path: "Inbox").standardizedFileURL
             do {
                 let folder = try await Importer.importFile(url, move: move)
                 folders.append(await Task.detached { Storage.publish(folder) }.value)
+                Diagnostics.log("import: \(url.pathExtension.lowercased())")
             } catch {
                 importErrors.append(error.localizedDescription)
+                Diagnostics.log("import: failed, \(url.pathExtension.lowercased()), \(Diagnostics.code(error))")
             }
         }
         await refresh(except: Recorder.shared.folder)
@@ -996,11 +1183,32 @@ final class Library {
         return imported
     }
 
+    /// Videos chosen in Photos (the + menu): each is copied out of Photos (downloaded from iCloud
+    /// first if needed, by Photos) and imported like a file; only its sound is kept. A video Photos
+    /// cannot hand over gets a message that points to the Files route.
+    @discardableResult
+    func importFromPhotos(_ items: [PhotosPickerItem]) async -> [Recording] {
+        importing += 1
+        defer { importing -= 1 }
+        var urls: [URL] = []
+        for item in items {
+            do {
+                guard let movie = try await item.loadTransferable(type: PhotosMovie.self) else { throw CocoaError(.fileNoSuchFile) }
+                urls.append(movie.url)
+            } catch {
+                importErrors.append(String(localized: "Bandje couldn't get this video from Photos. Save it to Files (Share › Save to Files) and import it from there."))
+            }
+        }
+        guard !urls.isEmpty else { return [] }
+        defer { for url in urls { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } }
+        return await importFiles(urls, owned: true)
+    }
+
     /// "Open in" / a document URL: a file that already is a recording in our Documents opens
     /// that recording; anything else is imported.
     func openDocument(_ url: URL) async -> Recording? {
         let folder = url.deletingLastPathComponent().standardizedFileURL
-        if Storage.libraryFolders.contains(where: { $0.standardizedFileURL == folder.deletingLastPathComponent() }),
+        if Storage.isRecordingFolder(folder, roots: Storage.libraryFolders),
            let existing = recordings.first(where: { $0.folder.standardizedFileURL == folder }) {
             return existing
         }
@@ -1038,7 +1246,8 @@ final class Library {
         let renamed = Recording(folder: folder, audio: Storage.audioFile(in: folder), date: recording.date,
                                 duration: recording.duration, markers: recording.markers,
                                 transcript: Storage.transcriptFile(in: folder), summary: Summaries.file(in: folder),
-                                location: recording.location, color: recording.color, audioIsLocal: recording.audioIsLocal)
+                                location: recording.location, color: recording.color, audioIsLocal: recording.audioIsLocal,
+                                folderName: recording.folderName)
         Playback.moved(from: recording.folder, to: renamed)
         ownChanges.insert(folder)
         await refresh(except: Recorder.shared.folder)
@@ -1061,6 +1270,94 @@ final class Library {
         Playback.removed(recording)  // P9
         try Storage.delete(recording.folder)
         recordings.removeAll { $0.folder == recording.folder }
+        await refresh(except: Recorder.shared.folder)
+    }
+
+    // MARK: Library folders (../specs/folders.md)
+
+    /// The ticked recordings again after the list changed: by folder, as they are now (a transcript
+    /// or summary that came in makes a new value), without the ones that are gone.
+    nonisolated static func repick(_ picked: Set<Recording>, in recordings: [Recording]) -> Set<Recording> {
+        let folders = Set(picked.map(\.folder))
+        return Set(recordings.filter { folders.contains($0.folder) })
+    }
+
+    /// Whether `folder` is being transcribed or summarized: it can't move, be renamed or be deleted.
+    func isBusy(_ folder: URL) -> Bool { busyMessage(folder) != nil }
+
+    /// Why `folder` can't move or be renamed now (a transcription or summary writes into it), or nil.
+    private func busyMessage(_ folder: URL) -> String? {
+        if Transcriptions.shared.isRunning(folder) {
+            return String(localized: "Wait until the transcription is done, or cancel it, before moving.")
+        }
+        if SummaryJobs.shared.isRunning(folder) {
+            return String(localized: "Wait until the summary is done, or cancel it, before moving.")
+        }
+        return nil
+    }
+
+    /// A new folder, in iCloud when syncing (else on this iPhone), with a name no root uses yet.
+    @discardableResult
+    func createFolder(name: String, color: FolderColor) async throws -> LibraryFolder {
+        let root = Storage.cloud ?? Storage.documents
+        let unique = Storage.newFolderName(name, roots: Storage.libraryFolders)
+        let dir = try LibraryFolders.create(named: unique, color: color, in: root)
+        await refresh(except: Recorder.shared.folder)
+        return folders.first { $0.name == unique } ?? LibraryFolder(name: unique, directories: [dir], color: color)
+    }
+
+    /// Moves a recording into the folder `name` (nil: out of its folder), within its own root.
+    @discardableResult
+    func move(_ recording: Recording, toFolder name: String?) async throws -> Recording {
+        if let message = busyMessage(recording.folder) { throw ImportError(message: message) }
+        guard recording.folderName?.lowercased() != name?.lowercased() else { return recording }
+        guard let root = Storage.root(of: recording.folder, roots: Storage.libraryFolders) else { return recording }
+        let color = folders.first { $0.name.lowercased() == name?.lowercased() }?.color ?? FolderColor.none
+        let folder = try Storage.moveRecording(recording.folder, toFolder: name, color: color, root: root)
+        let moved = Recording(folder: folder, audio: Storage.audioFile(in: folder), date: recording.date,
+                              duration: recording.duration, markers: recording.markers,
+                              transcript: Storage.transcriptFile(in: folder), summary: Summaries.file(in: folder),
+                              location: recording.location, color: recording.color, audioIsLocal: recording.audioIsLocal,
+                              folderName: name.map { _ in folder.deletingLastPathComponent().lastPathComponent })
+        Playback.moved(from: recording.folder, to: moved)
+        if moved.title != recording.title { ownChanges.insert(folder) }
+        await refresh(except: Recorder.shared.folder)
+        return recordings.first { $0.folder == folder } ?? moved
+    }
+
+    static var recordingInFolder: String { String(localized: "You're recording into this folder. Stop the recording first.") }
+
+    /// Renames a folder (in every root) and sets its colour. Refused while a recording in it is busy.
+    func renameFolder(_ folder: LibraryFolder, to name: String, color: FolderColor) async throws {
+        let inside = recordings(inFolder: folder.name)
+        if let message = inside.lazy.compactMap({ self.busyMessage($0.folder) }).first { throw ImportError(message: message) }
+        if Storage.holdsRecording(folder.directories, recording: Recorder.shared.folder) { throw ImportError(message: Self.recordingInFolder) }
+        let wanted = Storage.safeName(name)
+        let newName = wanted.lowercased() == folder.name.lowercased() ? wanted : Storage.newFolderName(wanted, roots: Storage.libraryFolders)
+        // All places or none (`LibraryFolders.renameAll`): a half rename would show two folders.
+        let colors = Dictionary(folder.directories.map { ($0, FolderMeta.read(from: $0)?.color ?? FolderColor.none) }, uniquingKeysWith: { a, _ in a })
+        _ = try LibraryFolders.renameAll(folder.directories, rename: { try Storage.renameFolder($0, to: newName, color: color) },
+                                         restore: { renamed, original in
+            _ = try Storage.renameFolder(renamed, to: original.lastPathComponent, color: colors[original] ?? FolderColor.none)
+        })
+        await refresh(except: Recorder.shared.folder)
+        for old in inside {
+            if let moved = recordings.first(where: { $0.folderName == newName && $0.title == old.title && $0.date == old.date }) {
+                Playback.moved(from: old.folder, to: moved)
+            }
+        }
+    }
+
+    /// Deletes a folder with its recordings (permanently, as a recording's delete on the iPhone).
+    func deleteFolder(_ folder: LibraryFolder) async throws {
+        if Storage.holdsRecording(folder.directories, recording: Recorder.shared.folder) { throw ImportError(message: Self.recordingInFolder) }
+        for recording in recordings(inFolder: folder.name) {
+            Transcriptions.shared.cancel(recording.folder)
+            SummaryJobs.shared.cancel(recording.folder)
+            Playback.removed(recording)
+        }
+        for dir in folder.directories { try Storage.delete(dir) }
+        recordings.removeAll { $0.folderName?.lowercased() == folder.name.lowercased() }
         await refresh(except: Recorder.shared.folder)
     }
 
@@ -1107,6 +1404,10 @@ final class CloudSync {
     private(set) var isAvailable = FileManager.default.ubiquityIdentityToken != nil
     private(set) var isOn = false
     private(set) var isBusy = false
+    /// The setting is on, but iOS gives no iCloud folder (signed out, iCloud Drive off, or Band·je
+    /// off under iCloud in Settings): the recordings in iCloud are missing from the list, and the
+    /// list says so (icloud-sync.md, "iCloud niet bereikbaar"). Nothing is moved or deleted for it.
+    private(set) var isUnreachable = false
     var errorMessage: String?
 
     @ObservationIgnored private var query: NSMetadataQuery?
@@ -1118,9 +1419,55 @@ final class CloudSync {
         NotificationCenter.default.addObserver(forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 CloudSync.shared.isAvailable = FileManager.default.ubiquityIdentityToken != nil
+                Task { await CloudSync.shared.identityChanged() }
             }
         }
     }
+
+    /// iCloud came back or went away while Band·je runs, with the setting on: syncing resumes as at
+    /// launch and the recordings in iCloud return to the list, or (after a second look) the list
+    /// says they are not there.
+    func identityChanged() async {
+        guard UserDefaults.standard.bool(forKey: Self.settingKey), !isBusy else { return }
+        guard isAvailable else {
+            confirmUnreachable()
+            return
+        }
+        guard isUnreachable || !isOn else { return }
+        Diagnostics.log("icloud: available again, syncing resumes")
+        await launch()
+        await Library.shared.refresh(except: Recorder.shared.folder)
+    }
+
+    /// How long iCloud may be missing before the list says so: just after a restart of the iPhone,
+    /// or while the account changes, iOS can give no folder for a moment.
+    nonisolated static let unreachableGrace: Duration = .seconds(8)
+    @ObservationIgnored private var recheck: Task<Void, Never>?
+
+    /// A second look after `unreachableGrace`: iCloud there by then resumes syncing quietly,
+    /// otherwise `isUnreachable` is set. Never moves or deletes anything.
+    private func confirmUnreachable() {
+        recheck?.cancel()
+        recheck = Task {
+            try? await Task.sleep(for: Self.unreachableGrace)
+            guard !Task.isCancelled, UserDefaults.standard.bool(forKey: Self.settingKey) else { return }
+            isAvailable = FileManager.default.ubiquityIdentityToken != nil
+            await resolveFolder()
+            if isAvailable, Storage.cloud != nil {
+                guard isUnreachable || !isOn else { return }
+                await launch()
+                await Library.shared.refresh(except: Recorder.shared.folder)
+            } else {
+                isUnreachable = true
+                Diagnostics.log("icloud: unreachable while syncing is on (\(isAvailable ? "no folder" : "no account or iCloud Drive off"))")
+            }
+        }
+    }
+
+    /// Recordings were in iCloud the last time it was reachable (`seenKey`, a count, no names):
+    /// only then is something missing from the list.
+    nonisolated static let seenKey = "iCloudRecordingsSeen"
+    var recordingsMissing: Bool { isUnreachable && UserDefaults.standard.integer(forKey: Self.seenKey) > 0 }
 
     /// At launch: resumes syncing when the setting is on and iCloud is there.
     func launch() async {
@@ -1131,7 +1478,13 @@ final class CloudSync {
             Summaries.addLaterExamples(in: local)
         }.value
         await resolveFolder()
-        guard UserDefaults.standard.bool(forKey: Self.settingKey), let folder = Storage.cloud else { return }
+        guard UserDefaults.standard.bool(forKey: Self.settingKey) else { return }
+        guard let folder = Storage.cloud, isAvailable else {
+            confirmUnreachable()
+            return
+        }
+        recheck?.cancel()
+        isUnreachable = false
         isOn = true
         await Task.detached { Self.shareTemplates(from: local, to: folder) }.value
         // Recordings saved here while syncing was on but not reached (a job ran when it was
@@ -1164,6 +1517,9 @@ final class CloudSync {
         Storage.setCloud(folder)
         UserDefaults.standard.set(true, forKey: Self.settingKey)
         isOn = true
+        isUnreachable = false
+        recheck?.cancel()
+        Diagnostics.log("icloud: sync turned on")
         let local = Storage.documents.appending(path: "Templates", directoryHint: .isDirectory)
         await Task.detached { Self.shareTemplates(from: local, to: folder) }.value
         await publishLocalRecordings(to: folder)
@@ -1179,42 +1535,76 @@ final class CloudSync {
     /// folder that moved): those follow at the next launch.
     private func publishLocalRecordings(to cloud: URL) async {
         var skip = Set([Recorder.shared.folder].compactMap { $0?.standardizedFileURL })
-        for folder in Storage.recordingFolders(in: Storage.documents)
+        for (folder, _) in Storage.allRecordingFolders(in: Storage.documents)
         where Transcriptions.shared.isRunning(folder) || SummaryJobs.shared.isRunning(folder) {
             skip.insert(folder.standardizedFileURL)
         }
         let busy = skip
         await Task.detached {
-            for local in Storage.recordingFolders(in: Storage.documents)
-            where !busy.contains(local.standardizedFileURL) && Storage.audioFile(in: local) != nil {
-                switch Self.publishPlan(for: local, cloud: cloud) {
-                case .publish: _ = Storage.publish(local)
-                case .removeLocal: try? Storage.delete(local)
-                case .keepLocal: break
-                }
+            Self.publishAll(from: Storage.documents, to: cloud, skip: busy) {
+                try FileManager.default.setUbiquitous(true, itemAt: $0, destinationURL: $1)
             }
         }.value
+    }
+
+    /// Moves every finished recording in `local` to `cloud` (`publishPlan`), folders included: a
+    /// folder is made in iCloud with its colour, and the folder here goes once it holds no
+    /// recording any more (../specs/folders.md).
+    nonisolated static func publishAll(from local: URL, to cloud: URL, skip: Set<URL>, move: (URL, URL) throws -> Void) {
+        for (recording, _) in Storage.allRecordingFolders(in: local)
+        where !skip.contains(recording.standardizedFileURL) && Storage.audioFile(in: recording) != nil {
+            switch publishPlan(for: recording, cloud: cloud) {
+            case .publish: _ = Storage.publish(recording, cloud: cloud, move: move)
+            case .removeLocal: try? Storage.delete(recording)
+            case .keepLocal: break
+            }
+        }
+        for dir in Storage.folderDirectories(in: local) {
+            let color = FolderMeta.read(from: dir)?.color ?? FolderColor.none
+            // Only an emptied folder goes: a file the user put there keeps it here.
+            guard (try? Storage.ensureFolder(named: dir.lastPathComponent, color: color, in: cloud)) != nil,
+                  LibraryFolders.isEmptyFolder(dir) else { continue }
+            try? Storage.delete(dir)
+        }
+    }
+
+    /// Turning syncing off: copies what is fully downloaded in `cloud` to `local`, keeping folders
+    /// (with their colour); what is already there is not copied again.
+    nonisolated static func copyBack(from cloud: URL, to local: URL, isDownloaded: (URL) -> Bool) {
+        let fm = FileManager.default
+        for (folder, folderName) in Storage.allRecordingFolders(in: cloud) where isDownloaded(folder) {
+            var targetDir = local
+            if let folderName {
+                let color = FolderMeta.read(from: folder.deletingLastPathComponent())?.color ?? FolderColor.none
+                guard let dir = try? Storage.ensureFolder(named: folderName, color: color, in: local) else { continue }
+                targetDir = dir
+            }
+            let target = targetDir.appending(path: folder.lastPathComponent, directoryHint: .isDirectory)
+            guard !fm.fileExists(atPath: target.path) else { continue }
+            try? fm.copyItem(at: folder, to: target)
+        }
+        for dir in Storage.folderDirectories(in: cloud) {
+            _ = try? Storage.ensureFolder(named: dir.lastPathComponent, color: FolderMeta.read(from: dir)?.color ?? FolderColor.none, in: local)
+        }
     }
 
     /// Turns syncing off. iCloud keeps everything; recordings that are fully on this iPhone are
     /// copied here so they stay in the library.
     func turnOff() async {
         guard !isBusy, let cloud = Storage.cloud else { return }
+        Diagnostics.log("icloud: sync turned off")
         isBusy = true
         defer { isBusy = false }
         stopQuery()
         Playback.stop()
         await Task.detached {
-            let fm = FileManager.default
-            for folder in Storage.recordingFolders(in: cloud) where Self.isDownloaded(folder) {
-                let target = Storage.documents.appending(path: folder.lastPathComponent, directoryHint: .isDirectory)
-                guard !fm.fileExists(atPath: target.path) else { continue }
-                try? fm.copyItem(at: folder, to: target)
-            }
+            Self.copyBack(from: cloud, to: Storage.documents, isDownloaded: Self.isDownloaded)
         }.value
         Storage.setCloud(nil)
         UserDefaults.standard.set(false, forKey: Self.settingKey)
         isOn = false
+        UserDefaults.standard.removeObject(forKey: Self.seenKey)  // everything is on this iPhone again
+        isUnreachable = false
         await Library.shared.refresh(except: Recorder.shared.folder)
     }
 
@@ -1245,9 +1635,12 @@ final class CloudSync {
     nonisolated static func sameRecording(as local: URL, in cloud: URL) -> URL? {
         let localMeta = RecordingMeta.read(from: local)
         let localAudio = Storage.audioFile(in: local)
-        for folder in Storage.recordingFolders(in: cloud) {
+        let localParent = local.deletingLastPathComponent()
+        let localFolderName = FolderMeta.isFolder(localParent) ? localParent.lastPathComponent.lowercased() : nil
+        for (folder, folderName) in Storage.allRecordingFolders(in: cloud) {
             let cloudAudio = Storage.audioFile(in: folder)
-            if folder.lastPathComponent == local.lastPathComponent {
+            // By name only within the same library folder; by start anywhere (it may have moved).
+            if folder.lastPathComponent == local.lastPathComponent, folderName?.lowercased() == localFolderName {
                 guard let localAudio, let cloudAudio, Storage.isLocal(cloudAudio) else { return folder }
                 if Storage.fileSize(localAudio) == Storage.fileSize(cloudAudio) { return folder }
             }
@@ -1345,5 +1738,25 @@ final class CloudSync {
         }
         query.enableUpdates()
         Library.shared.scheduleRefresh()
+    }
+}
+
+/// A video handed over by the Photos picker: Photos gives a file that is only valid inside the
+/// import closure, so it is moved (or copied) to a folder of its own in our temporary directory.
+struct PhotosMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            let dir = FileManager.default.temporaryDirectory.appending(path: "photos-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let target = dir.appending(path: received.file.lastPathComponent)
+            do {
+                try FileManager.default.moveItem(at: received.file, to: target)
+            } catch {
+                try FileManager.default.copyItem(at: received.file, to: target)
+            }
+            return PhotosMovie(url: target)
+        }
     }
 }

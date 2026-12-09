@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import BandjeKit
 import Foundation
+import MediaPlayer
 
 // The app's one player (BandjeKit's PlayerModel, ../specs/player.md) and how recordings map onto
 // it. Rule numbers P1 to P16 are the spec's (section 4). Only the recording on screen plays:
@@ -53,6 +54,20 @@ enum Playback {
         guard session == nil else { return }
         session = AudioSessionController(player: player)
         nowPlaying = NowPlayingController(player: player)
+    }
+
+    /// While recording, Bandje gives up Now Playing: with the remote commands registered and the
+    /// microphone's audio session active, iOS showed an empty player on the lock screen. Playback
+    /// cannot start during a recording anyway (P7).
+    static func recorderBecame(idle: Bool) {
+        guard session != nil else { return }
+        if idle {
+            if nowPlaying == nil { nowPlaying = NowPlayingController(player: player) }
+        } else {
+            nowPlaying = nil  // deinit removes the command targets
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            MPNowPlayingInfoCenter.default().playbackState = .stopped
+        }
     }
 
     /// The player's recording is the one in `folder` (also after a rename kept its ID).

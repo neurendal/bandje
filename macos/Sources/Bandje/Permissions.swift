@@ -30,7 +30,8 @@ enum Permissions {
     /// macOS has no public way to read the system-audio permission. Band·je knows it from its own
     /// check (`SystemAudioCheck`, the latest outcome) and from whether sound from the Mac came in
     /// during the last recording (`noteSystemAudio`): sound means allowed; silence can also mean
-    /// nothing played.
+    /// nothing played. Per build (macOS asks each app itself), so on `UserDefaults.standard`, not in
+    /// the shared settings (`Prefs`).
     static var systemAudio: State {
         let defaults = UserDefaults.standard
         if let checked = defaults.object(forKey: "systemAudioChecked") as? Bool { return checked ? .allowed : .denied }
@@ -54,8 +55,8 @@ enum Permissions {
 
     /// The check at launch (BandjeApp.checkPermissionsAtLaunch); off after "Do not show this message again".
     static var checkAtLaunch: Bool {
-        get { UserDefaults.standard.object(forKey: "permissionsCheckAtLaunch") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "permissionsCheckAtLaunch") }
+        get { Prefs.store.object(forKey: "permissionsCheckAtLaunch") as? Bool ?? true }
+        set { Prefs.store.set(newValue, forKey: "permissionsCheckAtLaunch") }
     }
 
     @MainActor static var paste: State { Paste.allowed ? .allowed : .denied }

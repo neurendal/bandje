@@ -1,12 +1,13 @@
 import AppKit
 import AVFoundation
 import AudioToolbox
+import BandjeKit
 import Carbon.HIToolbox
 import os
 
 /// Dictation steps in the unified log (`log show --predicate 'subsystem == "com.neurendal.bandje"'`).
 /// Lengths, durations, app names and outcomes only, never the dictated text.
-let dictationLog = Logger(subsystem: "com.neurendal.bandje", category: "dictation")
+let dictationLog = DiagLog("dictation")
 
 /// Dictation: default microphone into memory, mono floats at the device rate.
 /// Nothing is written to disk.
@@ -94,13 +95,13 @@ final class DictationCapture: @unchecked Sendable {
             return _restarts
         }
         guard let count else { return }
-        dictationLog.notice("capture: audio configuration changed, restarting the microphone (\(count, privacy: .public))")
+        dictationLog.notice("capture: audio configuration changed, restarting the microphone (\(count))")
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         do {
             try run()
         } catch {
-            dictationLog.error("capture: restart failed: \(error.localizedDescription, privacy: .public)")
+            dictationLog.error("capture: restart failed: \(Diagnostics.code(error))")
         }
     }
 
@@ -243,7 +244,9 @@ enum Paste {
         try? await Task.sleep(nanoseconds: 15_000_000)
         up?.post(tap: .cghidEventTap)
         let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
-        dictationLog.notice("paste: ⌘V sent to \(app, privacy: .public) after waiting \(waited * 50) ms for modifiers")
+        // The other app's name only in the system log, never in the diagnostics log.
+        Logger(subsystem: "com.neurendal.bandje", category: "dictation").notice("paste: ⌘V sent to \(app, privacy: .public)")
+        Diagnostics.log("dictation: paste: ⌘V sent after waiting \(waited * 50) ms for modifiers")
         return .pasted
     }
     #endif

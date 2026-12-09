@@ -14,7 +14,7 @@ MODELS ?= $(HOME)/Music/Bandje/.models
 BUNDLE_MODELS ?= 1
 IDENTITY := $(BANDJE_SIGN_IDENTITY)
 
-.PHONY: build app run clean test selftest selftest-quick install help-refresh
+.PHONY: build app run clean test test-storekit selftest selftest-quick selftest-handoff install help-refresh
 
 build:
 	swift build -c $(CONFIG)
@@ -62,6 +62,11 @@ test:
 	python3 -I scripts/strings.py check
 	python3 -I scripts/make-help.py check
 
+# The App Store build's pro.jws / pro.revoked export against mas/Bandje.storekit (StoreKitTest: buy,
+# refund while running and while closed). Hosted test bundle via xcodegen + xcodebuild, ad-hoc signed.
+test-storekit:
+	./scripts/dev/storekit-tests.sh
+
 # Live end-to-end tests (DEBUG build, plays fixtures at low volume via afplay).
 # Selftests check that recording opens no sockets (the SDK may check its license while transcribing).
 # Full run (plays and records real audio, ~10 min): before audits and releases, or after changes
@@ -73,6 +78,13 @@ selftest:
 selftest-quick:
 	$(MAKE) app
 	./scripts/selftest.sh static nomodels dictate memo help menu purchases micswitch leaks
+
+# App Store 1.1.1 handoff and shared settings, live with two processes (~3 min, no audio). Builds
+# DEBUG variants of the App Store and the notarized code path into build/handoff/ (test bundle ids,
+# test settings suites, stand-in ~/Music/Bandje under selftest/, no network): never touches the
+# user's Band·je.
+selftest-handoff:
+	./scripts/selftest.sh handoff handoff-direct sharedprefs
 
 install:
 	$(MAKE) app CONFIG=release

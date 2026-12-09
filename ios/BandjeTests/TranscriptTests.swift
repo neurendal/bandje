@@ -261,6 +261,19 @@ struct TranscriptTests {
         #expect(SharedPDF.pdf(t, summaries: parts, turns: false).count > 1000)
     }
 
+    /// specs/markers.md 10: the sentences around the markers, with names and marker lines.
+    @Test func copyMarkedPassages() {
+        var t = sample()
+        t.speakerNames = [TranscriptWriter.speakerLabel(0): "Jan"]
+        t.markerNotes = ["4.0": "Actiepunt Jan"]
+        let turns = TranscriptLayout.turns(t)
+        let all = TranscriptBody.passagesText(t.markerSet, in: turns, transcript: t)
+        #expect(all.hasPrefix(t.title + ": marked passages\n\n🚩 0:01\n🚩 0:04 Actiepunt Jan\n0:00 · Jan\nGoedemiddag, met Jan."))
+        let one = TranscriptBody.passagesText(t.markerSet, in: turns, transcript: t, only: 4)
+        #expect(one.hasPrefix(t.title + "\n\n🚩 0:04 Actiepunt Jan\n"))
+        #expect(!one.contains("🚩 0:01"))
+    }
+
     @Test func copyThisTurn() {
         var t = sample()
         t.speakerNames = [TranscriptWriter.speakerLabel(0): "Jan"]

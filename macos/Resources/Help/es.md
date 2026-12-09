@@ -62,6 +62,19 @@ Elige **Abrir Band·je** en el menú (⌘O). La ventana también se abre cuando 
 - **Más**: **Nombre y color…** (o haz clic en el título del casete): el nombre y el color del casete, **Nombrar hablantes…**, **Mostrar en el Finder**, **Eliminar…** (a la Papelera).
 - También puedes eliminar una grabación desde la lista: haz clic derecho en ella y elige **Eliminar…**, o selecciónala y pulsa ⌫. Band·je pregunta antes.
 
+### Carpetas
+Mantén juntas tus grabaciones, para un proyecto, un cliente o un libro.
+
+- **Carpetas › Nueva carpeta…** (⇧⌘N): ponle un nombre y un color. El color también es la etiqueta de la carpeta en el Finder.
+- Las carpetas están arriba en la lista. Haz clic en una para abrirla; el botón redondo de volver arriba (o ⌘[) vuelve atrás. La grabación que estás escuchando sigue abierta.
+- Mover: haz clic derecho en una grabación, o usa **Más** a su lado, y elige **Mover a carpeta**. Si aún no hay carpetas, **Crear carpeta…** crea una y mueve la grabación a ella. **Inicio**, arriba en ese menú, la saca otra vez de su carpeta.
+- Con una carpeta abierta, el botón de grabar de la ventana graba en esa carpeta. Una grabación iniciada desde la barra de menús o con el atajo va arriba en la lista.
+- Varias a la vez: ⌘-clic o ⇧-clic en grabaciones (⌘A selecciona todas) y luego clic derecho para **Mover a carpeta** o **Eliminar grabaciones…**. Eliminar varias pregunta dos veces: escribe la palabra que aparece.
+- Haz clic derecho en una carpeta para **Nombre y color…**, **Exportar…** (un solo archivo Markdown, PDF o de texto con todas sus grabaciones, primero las más antiguas o las más recientes, con o sin resúmenes) y **Eliminar…**. Una carpeta con grabaciones pregunta dos veces: escribe la palabra que aparece. La carpeta y sus grabaciones van a la papelera.
+- La búsqueda de arriba encuentra grabaciones en todas las carpetas; dentro de una carpeta busca solo en ella.
+- Las carpetas se sincronizan con iCloud como las grabaciones. Actualiza también Band·je a la 1.2 en tu iPhone y iPad: las versiones anteriores no muestran las grabaciones que están en una carpeta.
+- ¿Prefieres una lista corta? Desactiva **Mostrar carpetas en la lista** en [Ajustes](#settings) › Almacenamiento y abre las carpetas desde el menú **Carpetas**, también en el menú de la barra de menús.
+
 ## Dictado {#dictation}
 Pulsa ⌃⌥⌘D, habla y tu texto queda en el portapapeles. Pégalo con ⌘V donde está tu cursor: en un chat, un correo, un editor o Terminal.
 
@@ -240,6 +253,9 @@ Los resúmenes requieren macOS 26 o posterior con Apple Intelligence activado en
 
 ### El atajo no funciona
 Puede que otra app use la misma combinación. Elige otra en [Ajustes](#settings).
+
+### Diagnóstico para soporte
+Elige **Help › Exportar diagnóstico…** (o mantén pulsada ⌥ en el menú de Band·je en la barra de menús) y guarda el archivo para enviarlo a soporte. Solo contiene lo que ha pasado en Band·je, tus ajustes y recuentos: ni títulos de grabaciones, ni transcripciones, ni audio. Band·je nunca lo envía por sí solo.
 
 ## Acerca de Band·je {#about}
 Band·je está creado por Neurendal B.V. en los Países Bajos.

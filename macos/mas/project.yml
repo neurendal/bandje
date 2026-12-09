@@ -91,4 +91,6 @@ targets:
           python3 -I "$ROOT/scripts/dev/fetch_models.py" "$MODELS"
           mkdir -p "$APP/Contents/Resources/Models"
           cp -Rc "$MODELS/voz" "$MODELS/who" "$APP/Contents/Resources/Models/"
+          # Downloaded models can carry com.apple.quarantine; App Store Connect rejects such a package (ITMS-91109).
+          xattr -dr com.apple.quarantine "$APP/Contents/Resources/Models" 2>/dev/null || true
         basedOnDependencyAnalysis: false

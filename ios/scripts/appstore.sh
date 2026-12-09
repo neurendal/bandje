@@ -11,8 +11,14 @@ for a in "$@"; do case $a in --upload) UPLOAD=1;; *) echo "unknown option $a" >&
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "error: $*" >&2; exit 1; }
 
-[ -z "$(git status --porcelain -- Bandje Shared Widgets ShareExtension project.yml models.lock.json)" ] \
+[ -z "$(git status --porcelain -- Bandje Shared Widgets ShareExtension project.yml models.lock.json Licensing)" ] \
   || die "Uncommitted changes. Commit first."
+# The private license build (Licensing/README.md): on when Licensing/ exists, as in the Makefile.
+if [ -z "${BANDJE_LICENSE:-}" ]; then
+  if [ -f Licensing/project.yml ]; then BANDJE_LICENSE=YES; else BANDJE_LICENSE=NO; fi
+fi
+export BANDJE_LICENSE
+  MAC_COMMIT="-"
 CORE="$PWD/../bandje-core"
 [ -d "$CORE/.git" ] || die "../bandje-core not found (the shared package BandjeKit, next to this repo)"
 [ -z "$(git -C "$CORE" status --porcelain)" ] || die "Uncommitted changes in ../bandje-core. Commit first."
@@ -35,7 +41,7 @@ say "Checks"
 ./scripts/check-no-network.sh >/dev/null || die "check-no-network fails, no build."
 python3 scripts/verify-and-copy-models.py verify "$HOME/Music/Bandje/.models" >/dev/null || die "models source incomplete"
 
-say "Archive $VERSION ($BUILD), commit $COMMIT, bandje-core $CORE_COMMIT"
+say "Archive $VERSION ($BUILD), commit $COMMIT, bandje-core $CORE_COMMIT, bandje-mac $MAC_COMMIT, license build $BANDJE_LICENSE"
 xcodegen generate --quiet
 xcodebuild archive -quiet \
   -project Bandje.xcodeproj -scheme Bandje -configuration Release \
@@ -75,7 +81,7 @@ if [ $UPLOAD = 1 ]; then
   git tag "ios-build/$BUILD" "$COMMIT" 2>/dev/null || true
   # The same tag on bandje-core: the export publishes BandjeKit as it was in this build (GPL source).
   git -C "$CORE" tag "ios-build/$BUILD" "$CORE_COMMIT" 2>/dev/null || true
-  say "Uploaded: Band·je $VERSION ($BUILD), commit $COMMIT. App Store Connect processes it in 5-30 minutes."
+  say "Uploaded: Band·je $VERSION ($BUILD), commit $COMMIT, bandje-core $CORE_COMMIT, bandje-mac $MAC_COMMIT. App Store Connect processes it in 5-30 minutes."
 else
-  say "Exported: $OUT/export (Band·je $VERSION ($BUILD), commit $COMMIT). Upload with --upload or Transporter."
+  say "Exported: $OUT/export (Band·je $VERSION ($BUILD), commit $COMMIT, bandje-core $CORE_COMMIT, bandje-mac $MAC_COMMIT). Upload with --upload or Transporter."
 fi

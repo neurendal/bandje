@@ -38,7 +38,7 @@ enum Playback {
         if CommandLine.arguments.contains(where: { $0.hasPrefix("--selftest") }),
            let own = UserDefaults(suiteName: "com.neurendal.bandje.selftest") { return own }
         #endif
-        return .standard
+        return Prefs.store
     }
 
     /// At launch: Now Playing and the remote commands (media keys, AirPods) and following the

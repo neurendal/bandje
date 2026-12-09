@@ -74,6 +74,19 @@ Een marker is een vlaggetje bij een moment in de opname, zodat je het terugvindt
 - Verwijderen: klik met de rechtermuisknop op de marker en kies **Verwijder marker**. Vergist? Klik op **Herstel** in de melding die een paar seconden blijft staan.
 - Markers en notities staan ook in het transcript (`.md`), de pdf, de afdruk en de webpagina, als een regel `🚩 12:34 notitie` onder de alinea waarin de marker valt. Synchroniseer je via iCloud, dan zie je markers van je iPhone ook op je Mac, en andersom.
 
+### Mappen
+Houd opnames bij elkaar, voor een project, een klant of een boek.
+
+- **Mappen › Nieuwe map…** (⇧⌘N): geef een naam en een kleur. De kleur is ook het label van de map in Finder.
+- Mappen staan bovenaan de lijst. Klik erop om een map te openen; de ronde terugknop bovenaan (of ⌘[) gaat terug. De opname die je beluistert blijft open.
+- Verplaatsen: klik met rechts op een opname, of gebruik **Meer** ernaast, en kies **Verplaats naar map**. Zijn er nog geen mappen, dan maakt **Maak map…** er een en zet de opname erin. **Startscherm**, bovenaan dat menu, haalt hem weer uit de map.
+- Staat een map open, dan neemt de opnameknop in het venster op in die map. Een opname die je start vanuit de menubalk of met de sneltoets komt bovenaan de lijst.
+- Meerdere tegelijk: ⌘-klik of ⇧-klik op opnames (⌘A selecteert alles) en klik er met rechts op voor **Verplaats naar map** of **Verwijder opnames…**. Meerdere verwijderen vraagt twee keer: typ het getoonde woord.
+- Klik met rechts op een map voor **Naam en kleur…**, **Exporteer…** (één Markdown-, PDF- of tekstbestand met alle opnames, oudste of nieuwste eerst, met of zonder samenvattingen) en **Verwijder…**. Een map met opnames vraagt het twee keer: typ het woord dat je ziet. De map en de opnames erin gaan naar de prullenmand.
+- Zoeken bovenaan vindt opnames in alle mappen; in een map zoekt het alleen in die map.
+- Mappen synchroniseren met iCloud zoals opnames. Werk Band·je op je iPhone en iPad ook bij naar 1.2: oudere versies tonen opnames in een map niet.
+- Liever een korte lijst? Zet **Toon mappen in de lijst** uit in [Instellingen](#settings) › Opslag en open mappen via het menu **Mappen**, ook in het menubalkmenu.
+
 ## Dicteren {#dictation}
 Druk op ⌃⌥⌘D, praat, en je tekst staat op het klembord. Plak hem met ⌘V waar je cursor staat: in een chat, een mail, een editor of Terminal.
 
@@ -252,6 +265,9 @@ Samenvatten werkt vanaf macOS 26, met Apple Intelligence aan in Systeeminstellin
 
 ### De sneltoets werkt niet
 Een andere app gebruikt misschien dezelfde combinatie. Kies een andere bij [Instellingen](#settings).
+
+### Diagnose voor support
+Kies **Help › Exporteer diagnose…** (of houd ⌥ ingedrukt in het menu van Band·je in de menubalk) en bewaar het bestand om het naar support te sturen. Het bevat alleen wat er in Band·je is gebeurd, je instellingen en aantallen: geen opnametitels, geen transcripten, geen audio. Band·je verstuurt het niet zelf.
 
 ## Over Band·je {#about}
 Band·je is gemaakt door Neurendal B.V. in Nederland.

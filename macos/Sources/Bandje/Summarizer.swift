@@ -47,7 +47,7 @@ enum Summaries {
         #if DEBUG
         if selftestFolder != nil, let scratch = UserDefaults(suiteName: "com.neurendal.bandje.selftest-templates") { return scratch }
         #endif
-        return .standard
+        return Prefs.store
     }
 
     /// Copies the `.md`/`.txt` templates from `source` into `target` (created when missing); a name

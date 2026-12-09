@@ -35,14 +35,14 @@ enum RecordingControl {
     }
 }
 
-struct StartRecordingIntent: AudioRecordingIntent {
+struct StartRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Start Recording"
     static let description = IntentDescription("Starts a new recording in Bandje.")
     static var supportedModes: IntentModes { .background }
 
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
-        try await RecordingCommands.start()
+        try await RecordingCommands.startFromIntent()
         #endif
         return .result()
     }
@@ -76,7 +76,7 @@ struct PauseRecordingIntent: LiveActivityIntent {
 }
 
 /// The Control: on starts a recording, off stops it.
-struct RecordingToggleIntent: SetValueIntent, AudioRecordingIntent {
+struct RecordingToggleIntent: SetValueIntent, AudioRecordingIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Record"
     static let isDiscoverable = false
     static var supportedModes: IntentModes { .background }
@@ -89,7 +89,7 @@ struct RecordingToggleIntent: SetValueIntent, AudioRecordingIntent {
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
         if value {
-            try await RecordingCommands.start()
+            try await RecordingCommands.startFromIntent()
         } else {
             await RecordingCommands.stop()
         }

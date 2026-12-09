@@ -2,6 +2,7 @@ import AppKit
 import BandjeKit
 import Carbon.HIToolbox
 import CoreAudio
+import OSLog
 import UniformTypeIdentifiers
 
 /// Localized text. `key` is looked up in Localizable.strings of the user's language;
@@ -96,6 +97,35 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #if !APPSTORE
     private var accessibilityItem: NSMenuItem!
     #endif
+    #if APPSTORE
+    /// Shortcuts and menu bar item handed to the notarized Band·je while it runs (design 9).
+    private var handoff = HotkeyHandoff()
+    #endif
+    #if APPSTORE
+    private let handoffLog = DiagLog("hotkeys")
+    /// Whether the other Band·je build (`otherBuildID`) ran at the last look; nil before the first.
+    private var otherBuildSeen: Bool?
+    private var runningAppsObservation: NSKeyValueObservation?
+    #endif
+    /// A recognised dictation is being delivered (pasted, ⌘V hint): the handoff waits for it.
+    private var dictationDelivering = false
+    #if DEBUG
+    /// `--selftest-handoff`: a stand-in recording (no microphone, no system audio).
+    private var selftestRecording = false
+    /// `--selftest-handoff`: the recordings folder was reachable at launch.
+    private var selftestFolderReachable = true
+    /// `--selftest-handoff`: the last command run (`HandoffSelftest.command`).
+    private var selftestCommandSeq = 0
+    /// `--selftest-handoff`: for each `press` command, whether the shortcut was registered.
+    private var selftestPressed: [Bool] = []
+    private var otherBuildSeenForSelftest: Bool? {
+        #if APPSTORE
+        otherBuildSeen
+        #else
+        nil
+        #endif
+    }
+    #endif
     private var micMenu: NSMenu!
     private var micItem: NSMenuItem!
     private var outputMenu: NSMenu!
@@ -104,6 +134,11 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var helpItem: NSMenuItem!
     /// Submenu Recente opnames: the recent recordings with a transcript, and Andere….
     private var chooseMenu: NSMenu!
+    /// Folders in the menu bar menu and in the main menu (../specs/folders.md 5): filled when opened.
+    private var foldersMenu: NSMenu!
+    /// The status menu's Mappen item: hidden while there are no folders (spec 5).
+    private var foldersItem: NSMenuItem!
+    private static var mainFoldersMenu: NSMenu?
     /// `.json` of the newest transcript made or chosen in this session.
     private var lastTranscript: URL?
     /// Submenu `Samenvatten`, only shown when the on-device model is available.
@@ -129,6 +164,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Twice a second while recording or dictating: the clock next to the menu bar icon.
     private var clockTimer: Timer?
 
+
     static func main() {
         let app = NSApplication.shared
         let delegate = BandjeApp()
@@ -138,7 +174,15 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DiagnosticsReport.start()  // first: later steps log
+        #if DEBUG
+        HandoffSelftest.prepare()  // before anything reads the settings
+        #endif
+        Prefs.syncLanguage()
         let folderReachable = OutputLocation.restoreChosen()
+        #if DEBUG
+        selftestFolderReachable = folderReachable
+        #endif
         #if DEBUG
         if CommandLine.arguments.contains("--check-system-audio") {
             Task {
@@ -163,7 +207,14 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Store.start()
         setUpStatusItem()
         Playback.start()
-        if let problem = registerShortcuts(Shortcut.record, Shortcut.dictate, Shortcut.mark, tryMark: false) {
+        #if APPSTORE
+        // App Store build, before registering: with the notarized Band·je running, nothing is
+        // registered (no alert). Both: follow the other build's launches and quits.
+        watchOtherBuild()
+        #endif
+        let shortcutProblem = registerShortcuts(Shortcut.record, Shortcut.dictate, Shortcut.mark, tryMark: false)
+        let otherBuild = false
+        if let problem = shortcutProblem, !otherBuild {
             showAlert(tr("hotkey.taken.title", "Sneltoets niet beschikbaar"), problem)
         }
         if !folderReachable {
@@ -172,7 +223,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // iCloud first (the container lookup can take a moment): then the recordings folder is known.
         // The app delegate lives as long as the process, so strong captures are fine here.
-        Activity.shared.toggleRecording = { self.toggleRecording() }
+        Activity.shared.toggleRecording = { self.startOrStopRecording(intoFolder: $0) }
         Activity.shared.mark = { self.markMoment() }
         Activity.shared.transcribe = { audio in self.transcribeFromWindow(audio) }
         Activity.shared.summarize = { json, template in self.summarizeFromPage(json, template: template) }
@@ -181,6 +232,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Activity.shared.setSync = { on in self.setSync(on) }
         Activity.shared.level = { self.recorder?.stats.level ?? 0 }
         Library.shared.isBusy = { folder in self.isBusy(folder) }
+        Library.shared.runningRecording = { self.recorder?.url.deletingLastPathComponent() }
         NotificationCenter.default.addObserver(forName: .bandjeWindowVisibility, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { self.updateDockPolicy() }
         }
@@ -195,11 +247,20 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let folder = note.object as? URL else { return }
             MainActor.assumeIsolated { self.followWindowSelection(folder) }
         }
+        // 1.2.0: once, with sync on, ask to update the other devices too (folders).
+        NotificationCenter.default.addObserver(forName: .bandjeICloudReady, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { self.showUpdateNoticeSoon() }
+        }
+        if ICloudSync.prepared { showUpdateNoticeSoon() }
         updateDockPolicy()
-        // A recording that could not move into iCloud yet is tried again when iCloud may be back:
-        // another account or iCloud Drive turned on, or Band·je comes to the front (space freed up).
+        // iCloud came back, went away or changed account while Band·je runs: the container is looked
+        // up again and, with sync on, Band·je follows the folder as at launch (`resumeSync`), which
+        // also tries the recordings that could not move into iCloud yet. Coming to the front tries
+        // those too (space freed up). Nothing is moved, copied or deleted because iCloud is gone
+        // (icloud-sync.md, "iCloud niet bereikbaar").
+        ICloudStatus.shared.resume = { [weak self] in await self?.resumeSync() }
         NotificationCenter.default.addObserver(forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { self.retryPendingMoves(throttled: false) }
+            MainActor.assumeIsolated { _ = Task { await ICloudStatus.shared.identityChanged() } }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
@@ -224,10 +285,12 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let leftovers = [dir, ICloudSync.staging]
             Task.detached(priority: .utility) {
                 let removed = OutputLocation.removeLeftovers(recordingDirs: leftovers, temp: FileManager.default.temporaryDirectory)
-                if removed > 0 { NSLog("Bandje: removed \(removed) leftover temporary files") }
+                if removed > 0 { appLog.notice("launch: removed \(removed) leftover temporary files") }
             }
             offerRecovery()
             updateMenu()
+            // Sync on but iCloud not there: a second look in a few seconds, then the window says so.
+            ICloudStatus.shared.check()
         }
         // Started by the user (Finder, Launchpad, Spotlight): the window opens, with the Dock icon.
         // Started at login: only the menu bar, quietly.
@@ -237,6 +300,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // that the setting decides; after an update the welcome returns (when the window opens)
         // only when the microphone is missing. Automatic pasting is optional and never counts as
         // missing (App Review 2.4.5, 2026-11-17).
+        // Per build, not in the shared settings (`Prefs`): each build has its own first launch and updates.
         let defaults = UserDefaults.standard
         ReviewPrompt.noteLaunch()
         let firstLaunch = defaults.integer(forKey: "onboardingVersion") < 1
@@ -262,12 +326,15 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard Transcriber.modelsPresent() else { return }
             Task.detached(priority: .utility) { await Transcriber.shared.preload() }
         }
+        #if DEBUG
+        startHandoffSelftest()  // its first state is the launch's outcome
+        #endif
     }
 
     /// Once, before the first recording: the law on recording conversations differs per country and
     /// use; the user is responsible for telling the other participants. Returns false on Cancel.
     private func confirmRecordingNotice() -> Bool {
-        guard !UserDefaults.standard.bool(forKey: "recordingNoticeShown") else { return true }
+        guard !Prefs.store.bool(forKey: "recordingNoticeShown") else { return true }
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = tr("consent.title", "Vertel het als je opneemt")
@@ -275,7 +342,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.addButton(withTitle: tr("consent.ok", "Begrepen, neem op"))
         alert.addButton(withTitle: tr("button.cancel", "Annuleer"))
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
-        UserDefaults.standard.set(true, forKey: "recordingNoticeShown")
+        Prefs.store.set(true, forKey: "recordingNoticeShown")
         return true
     }
 
@@ -365,7 +432,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             notePending(first)
         } else if !result.moved.isEmpty || ICloudSync.flushStagingPlan().isEmpty {
             // Everything is where it belongs: a next problem is told again.
-            UserDefaults.standard.removeObject(forKey: Self.pendingNoticeKey)
+            Prefs.store.removeObject(forKey: Self.pendingNoticeKey)
         }
     }
 
@@ -374,8 +441,8 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A finished recording stays in the staging folder for now: said once (not at every retry or
     /// every recording), calmly, with the reason. The library shows it from where it is.
     private func notePending(_ error: Error?) {
-        guard !UserDefaults.standard.bool(forKey: Self.pendingNoticeKey) else { return }
-        UserDefaults.standard.set(true, forKey: Self.pendingNoticeKey)
+        guard !Prefs.store.bool(forKey: Self.pendingNoticeKey) else { return }
+        Prefs.store.set(true, forKey: Self.pendingNoticeKey)
         showAlert(tr("icloud.pending.title", "Nog niet in iCloud"),
                   ICloudSync.pendingReason(error) + " "
                     + tr("icloud.pending.text", "Je opname staat veilig op deze Mac en staat gewoon in Band·je: je kunt hem afspelen, transcriberen, hernoemen en verwijderen. Band·je zet hem in iCloud zodra dat lukt."))
@@ -394,6 +461,20 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
     private var lastPendingRetry = Date.distantPast
+
+    /// After a new iCloud lookup with sync on (iCloud came back, went away, or another account):
+    /// what launch does for the recordings folder, for the folder as it is now. The watcher follows
+    /// it (the library reads it again), the templates come from there, and finished recordings that
+    /// waited in the staging folder move into iCloud. Jobs that run keep the folder they started
+    /// with; nothing is moved because iCloud is gone.
+    private func resumeSync() async {
+        LibraryWatcher.shared.start()
+        latestFolderStale = true
+        if let last = lastRecording, !FileManager.default.fileExists(atPath: last.path) { lastRecording = nil }
+        await Activity.shared.reloadTemplates()
+        retryPendingMoves(throttled: false)
+        updateMenu()
+    }
 
     /// A click on the Dock icon (it shows with "Altijd in het Dock") opens the window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -465,6 +546,10 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         chooseMenu.delegate = self
         let chooseItem = item(tr("menu.choose", "Recente opnames"), nil)
         chooseItem.submenu = chooseMenu
+        foldersMenu = NSMenu()
+        foldersMenu.delegate = self
+        foldersItem = item(tr("menu.folders", "Mappen"), nil)
+        foldersItem.submenu = foldersMenu
 
         // 3. Devices
         menu.addItem(.separator())
@@ -489,7 +574,11 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.keyEquivalent = ","
         // "Help" with "I need somebody" (The Beatles) in small, until Help was opened once (owner).
         helpItem = item(tr("menu.help", "Help"), #selector(showHelp))
-        if !UserDefaults.standard.bool(forKey: "helpOpened") { helpItem.subtitle = tr("menu.help.subtitle", "I need somebody") }
+        if !Prefs.store.bool(forKey: "helpOpened") { helpItem.subtitle = tr("menu.help.subtitle", "I need somebody") }
+        // With ⌥ held, Help becomes Export Diagnostics… (also in the main menu's Help).
+        let diagnosticsItem = item(tr("menu.exportDiagnostics", "Exporteer diagnose…"), #selector(exportDiagnostics))
+        diagnosticsItem.isAlternate = true
+        diagnosticsItem.keyEquivalentModifierMask = .option
         _ = item(tr("menu.about", "Over Band·je"), #selector(showAbout))
         // Own selector instead of NSApplication.terminate(_:): macOS 26 adds an automatic symbol to
         // terminate: items, which indents the whole last group.
@@ -581,6 +670,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if menu === statusItem?.menu {
             // Read when the menu opens (naming happens in the window): speakers still without a name.
             let unnamed = currentTranscript.flatMap { try? TranscriptWriter.read(json: $0) }?.unnamedSpeakers ?? 0
+            foldersItem.isHidden = Library.shared.folders.isEmpty
             namingItem.title = unnamed > 0 ? tr("menu.nameSpeakers.count", "Benoem sprekers… (%@ zonder naam)", "\(unnamed)")
                                            : tr("menu.nameSpeakers", "Benoem sprekers…")
             let few = Store.fewDictationMinutesLeft
@@ -609,6 +699,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if menu === summarizeMenu { fillSummarizeMenu() }
         if menu === outputMenu { fillOutputMenu() }
         if menu === chooseMenu { fillChooseMenu() }
+        if menu === foldersMenu || menu === Self.mainFoldersMenu { fillFoldersMenu(menu) }
         updateMenu()
     }
 
@@ -784,31 +875,139 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// registers it a moment to find out whether another app has it, as the others are checked.
     @discardableResult
     private func registerShortcuts(_ record: Shortcut, _ dictate: Shortcut, _ mark: Shortcut, tryMark: Bool = true) -> String? {
+        #if APPSTORE
+        if handoff.released {
+            // Handed off: keep the choice for when they are taken back, register nothing now.
+            if Shortcut.record != record { Shortcut.record = record }
+            if Shortcut.dictate != dictate { Shortcut.dictate = dictate }
+            if Shortcut.mark != mark { Shortcut.mark = mark }
+            updateMenu()
+            return nil
+        }
+        #endif
         Hotkey.unregister(.record)
         Hotkey.unregister(.dictate)
         Hotkey.unregister(.mark)
         var problems: [String] = []
         let r = Hotkey.register(.record, key: record.keyCode, modifiers: record.modifiers,
                                 pressed: { [weak self] in self?.toggleRecording() })
-        if r == noErr { Shortcut.record = record } else {
+        // Saved only when it differs from the current one: registering what is already in effect
+        // (launch, taking back) never writes a default into the shared settings.
+        if r == noErr { if Shortcut.record != record { Shortcut.record = record } } else {
             problems.append(tr("hotkey.record.taken", "%1$@ is al in gebruik door een andere app (fout %2$@). Start en stop opnames via het menu, of kies een andere sneltoets.", record.display, "\(r)"))
         }
         let d = Hotkey.register(.dictate, key: dictate.keyCode, modifiers: dictate.modifiers,
                                 pressed: { [weak self] in self?.dictateKeyPressed() },
                                 released: { [weak self] in self?.dictateKeyReleased() })
-        if d == noErr { Shortcut.dictate = dictate } else {
+        if d == noErr { if Shortcut.dictate != dictate { Shortcut.dictate = dictate } } else {
             problems.append(tr("hotkey.dictate.taken", "%1$@ is al in gebruik door een andere app (fout %2$@). Dicteren kan via het menu, of kies een andere sneltoets.", dictate.display, "\(d)"))
         }
-        if tryMark || recorder != nil {
+        if tryMark || isRecordingNow {
             let m = Hotkey.register(.mark, key: mark.keyCode, modifiers: mark.modifiers, pressed: { [weak self] in self?.markMoment() })
-            if m == noErr { Shortcut.mark = mark } else {
+            if m == noErr { if Shortcut.mark != mark { Shortcut.mark = mark } } else {
                 problems.append(tr("hotkey.mark.taken", "%1$@ is al in gebruik door een andere app (fout %2$@). Markeren kan via het menu, of kies een andere sneltoets.", mark.display, "\(m)"))
             }
-            if recorder == nil { Hotkey.unregister(.mark) }
+            if !isRecordingNow { Hotkey.unregister(.mark) }
         }
         updateMenu()
         return problems.isEmpty ? nil : problems.joined(separator: "\n\n")
     }
+
+    /// A recording runs (in a DEBUG handoff selftest also its stand-in).
+    private var isRecordingNow: Bool {
+        #if DEBUG
+        if selftestRecording { return true }
+        #endif
+        return recorder != nil
+    }
+
+    private var shortcutsHandedOff: Bool {
+        #if APPSTORE
+        handoff.released
+        #else
+        false
+        #endif
+    }
+
+    #if APPSTORE
+    /// The other Band·je build on this Mac: the notarized one for the App Store build, and the
+    /// App Store one for the notarized build.
+    private static var otherBuildID: String {
+        #if DEBUG
+        if let id = HandoffSelftest.otherBuildID { return id }
+        #endif
+        #if APPSTORE
+        return HotkeyHandoff.otherBundleID
+        #else
+        return "com.neurendal.bandje"
+        #endif
+    }
+
+    private static func otherBuildRunning() -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: otherBuildID).contains { !$0.isTerminated }
+    }
+
+    /// At launch: whether the other build runs now, then follow it. KVO on `runningApplications`
+    /// (menu bar apps like Band·je may not get launch/terminate notifications posted); the
+    /// notifications are a second trigger.
+    private func watchOtherBuild() {
+        otherBuildSeen = Self.otherBuildRunning()
+        #if APPSTORE
+        handoff.otherRunning = otherBuildSeen ?? false
+        applyHandoff()
+        // macOS may remember a hidden status item from a run that ended handed off.
+        statusItem?.isVisible = !handoff.released
+        #endif
+        runningAppsObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.initial, .new]) { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.otherBuildMaybeChanged() } }
+        }
+        #if DEBUG
+        if HandoffSelftest.noWorkspaceNotifications { return }  // the KVO alone
+        #endif
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { self.otherBuildMaybeChanged() }
+            }
+        }
+    }
+
+    private func otherBuildMaybeChanged() {
+        let running = Self.otherBuildRunning()
+        guard running != otherBuildSeen else { return }
+        otherBuildSeen = running
+        #if APPSTORE
+        handoff.otherRunning = running
+        applyHandoff()
+        #else
+        // The App Store build started or quit: hold the newest registration of the shortcuts, so
+        // they are ours once it lets go (macOS accepts the same shortcut from both apps).
+        registerShortcutsAgain()
+        #endif
+    }
+    #endif
+
+
+    #if APPSTORE
+    /// Releases or takes back the shortcuts and the menu bar item (`HotkeyHandoff`). Called from
+    /// `updateMenu`, so a recording or dictation that ends releases them.
+    private func applyHandoff() {
+        handoff.busy = isRecordingNow || dictation != nil || dictationBusy || dictationDelivering
+            || (pasteHintUntil.map { $0 > Date() } ?? false)
+        guard let released = handoff.update() else { return }
+        if released {
+            for id in [Hotkey.ID.record, .dictate, .mark] { Hotkey.unregister(id) }
+            dictatePressedAt = nil
+            statusItem?.isVisible = false
+            handoffLog.notice("shortcuts released")
+        } else {
+            statusItem?.isVisible = true
+            registerShortcuts(Shortcut.record, Shortcut.dictate, Shortcut.mark, tryMark: false)
+            updateMarkShortcut()
+            handoffLog.notice("shortcuts taken back")
+        }
+    }
+    #endif
 
     @objc private func showSettings() { openSettings(tab: nil) }
 
@@ -842,9 +1041,11 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func turnSyncOn() -> Bool {
         guard ICloudSync.availability == .available, let documents = ICloudSync.documents else { return false }
         let local = OutputLocation.localDirectory
-        let folders = OutputLocation.recordingFolders(in: local)
+        // Library folders too (../specs/folders.md); an empty folder alone also counts.
+        let folders = OutputLocation.allRecordingFolders(in: local)
+        let hasFolders = !OutputLocation.folderDirectories(in: local).isEmpty
         var move = false
-        if !folders.isEmpty {
+        if !folders.isEmpty || hasFolders {
             NSApp.activate()
             let alert = NSAlert()
             alert.messageText = tr("icloud.move.title", "Bestaande opnames naar iCloud verplaatsen?")
@@ -860,30 +1061,23 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         ICloudSync.isOn = true
+        appLog.notice("icloud: sync turned on, \(folders.count) recordings here, move them: \(move)")
+        ICloudStatus.shared.clear()
         try? Summaries.mergeTemplates(from: Summaries.localFolder, into: Summaries.folder, overwrite: false)
         LibraryWatcher.shared.start()
         updateMenu()
         Task {
             handleFlush(await ICloudSync.flushStaging(isBusy: isBusy))
             guard move else { return }
-            var failed: [String] = [], kept: [String] = [], alreadyThere = 0
             // What is in iCloud already: a recording copied out earlier is not moved in again as "Name 2".
-            let index = await Task.detached(priority: .userInitiated) { ICloudSync.byCreated(documents) }.value
-            for folder in folders {
-                do {
-                    switch try await Task.detached(priority: .userInitiated, operation: { try ICloudSync.moveIn(folder, into: documents, index: index) }).value {
-                    case .moved: break
-                    case .alreadyThere: alreadyThere += 1
-                    case .keptLocal: kept.append(folder.lastPathComponent)
-                    }
-                } catch {
-                    failed.append(folder.lastPathComponent)
-                }
-            }
+            let (failed, kept, alreadyThere) = await Task.detached(priority: .userInitiated) {
+                ICloudSync.moveAllIn(from: local, to: documents)
+            }.value
             if alreadyThere > 0 || !kept.isEmpty {
-                NSLog("Bandje: sync on: \(alreadyThere) recordings already in iCloud (local folder to the Trash), \(kept.count) kept locally")
+                appLog.notice("icloud: sync on: \(alreadyThere) recordings already in iCloud (local folder to the Trash), \(kept.count) kept locally")
             }
             if !failed.isEmpty {
+                appLog.error("icloud: sync on: \(failed.count) recordings not moved into iCloud")
                 showAlert(tr("icloud.publishFailed.title", "Niet naar iCloud verplaatst"), failed.joined(separator: "\n"))
             }
             if !kept.isEmpty {
@@ -901,14 +1095,16 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let documents = ICloudSync.documents
         let cloudTemplates = Summaries.folder
         ICloudSync.isOn = false
+        appLog.notice("icloud: sync turned off")
+        ICloudStatus.shared.syncTurnedOff()  // everything is in the chosen folder again
         if documents != nil { try? Summaries.mergeTemplates(from: cloudTemplates, into: Summaries.localFolder, overwrite: true) }
         LibraryWatcher.shared.start()
         updateMenu()
         // Recordings that were waiting for iCloud go to the chosen folder now.
         Task { handleFlush(await ICloudSync.flushStaging(isBusy: isBusy)) }
         guard let documents else { return false }
-        let folders = OutputLocation.recordingFolders(in: documents)
-        guard !folders.isEmpty else { return false }
+        let folders = OutputLocation.allRecordingFolders(in: documents)
+        guard !folders.isEmpty || !OutputLocation.folderDirectories(in: documents).isEmpty else { return false }
         let local = OutputLocation.localDirectory
         NSApp.activate()
         let alert = NSAlert()
@@ -918,34 +1114,18 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.addButton(withTitle: tr("icloud.copy.later", "Niet nu"))
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
         Task {
-            var failed: [String] = []
             // What is on this Mac already: a recording copied out earlier is not copied again as "Name 2".
-            var index = await Task.detached(priority: .userInitiated) { ICloudSync.byCreated(local) }.value
-            var alreadyHere = 0
-            for (i, folder) in folders.enumerated() {
-                let known = index
-                let existing = await Task.detached(priority: .userInitiated) { ICloudSync.counterpart(of: folder, in: known) }.value
-                if case .same = existing {
-                    alreadyHere += 1
-                    continue
-                }
-                // Copying can be gigabytes: stop before the disk gets too full (`DiskSpace`).
-                let free = await Task.detached(priority: .utility) { Recorder.freeBytes(for: local) }.value
-                if DiskSpace.level(free) == .tooLow {
-                    failed += folders[i...].map(\.lastPathComponent)
-                    showAlert(tr("icloud.copyFailed", "Niet alles gekopieerd"),
-                              tr("icloud.copyDiskFull", "De schijf is bijna vol; Band·je is gestopt met kopiëren. Niet gekopieerd:") + "\n" + failed.joined(separator: "\n"))
-                    updateMenu()
-                    return
-                }
-                do {
-                    let copy = try await ICloudSync.copyRecording(folder, into: local)
-                    if let created = RecordingMeta.read(from: copy)?.created { index[created, default: []].append(copy) }
-                } catch {
-                    failed.append(folder.lastPathComponent)
-                }
+            // Copying can be gigabytes: it stops before the disk gets too full (`DiskSpace`).
+            let (failed, alreadyHere, diskFull) = await ICloudSync.copyAllOut(from: documents, to: local) {
+                DiskSpace.level(Recorder.freeBytes(for: local)) == .tooLow
             }
-            if alreadyHere > 0 { NSLog("Bandje: sync off: \(alreadyHere) recordings already on this Mac, not copied") }
+            if diskFull {
+                showAlert(tr("icloud.copyFailed", "Niet alles gekopieerd"),
+                          tr("icloud.copyDiskFull", "De schijf is bijna vol; Band·je is gestopt met kopiëren. Niet gekopieerd:") + "\n" + failed.joined(separator: "\n"))
+                updateMenu()
+                return
+            }
+            if alreadyHere > 0 { appLog.notice("icloud: sync off: \(alreadyHere) recordings already on this Mac, not copied") }
             if !failed.isEmpty {
                 showAlert(tr("icloud.copyFailed", "Niet alles gekopieerd"), failed.joined(separator: "\n"))
             }
@@ -1060,6 +1240,15 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Paywall.show(.dictation)
             return
         }
+        #if DEBUG
+        if HandoffSelftest.isOn {
+            // A stand-in dictation: the slot is taken (busy), no microphone, no models; a release
+            // finds nothing captured, as one released before the microphone started.
+            dictation = DictationCapture()
+            updateMenu()
+            return
+        }
+        #endif
         guard Transcriber.modelsPresent() else {
             showAlert(tr("dictate.notStarted", "Dicteren niet gestart"), Transcriber.missingModels)
             return
@@ -1087,8 +1276,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             guard dictation === capture else { return } // stopped while the microphone was starting
-            let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
-            dictationLog.notice("start: listening, frontmost \(app, privacy: .public)")
+            dictationLog.notice("start: listening")
             Hotkey.register(.dictateReturn, key: kVK_Return, pressed: {
                 dictationLog.notice("stop: Return")
                 self.finishDictation(paste: true)
@@ -1118,6 +1306,9 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dictationTimer?.invalidate()
         dictationTimer = nil
         for id in [Hotkey.ID.dictateReturn, .dictateEnter, .dictateEscape] { Hotkey.unregister(id) }
+        #if DEBUG
+        if HandoffSelftest.isOn { return nil }  // the stand-in never touched the microphone
+        #endif
         let (samples, rate) = capture.stop() // also when it never started: the start may still be running
         guard rate > 0 else { return nil } // released before the microphone started
         return (samples, rate, capture.micName)
@@ -1136,7 +1327,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         let seconds = rate > 0 ? Double(samples.count) / rate : 0
-        dictationLog.notice("finish: \(seconds, format: .fixed(precision: 1), privacy: .public) s of audio, paste \(paste, privacy: .public)")
+        dictationLog.notice("finish: \(String(format: "%.1f", seconds)) s of audio, paste \(paste)")
         guard Double(samples.count) > rate * 0.3 else {
             // A tap, not speech. But if the user spoke for a while and nothing came in, the
             // microphone failed: say so with a sound instead of silently doing nothing.
@@ -1156,10 +1347,15 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if Store.noteDictated(seconds) { dictationWarningDue = true }
         dictationBusy = true
+        dictationDelivering = true
         updateMenu()
         Task {
             // Whatever happens below: the free-minutes note comes after it (after the paste).
             defer { showDictationWarningWhenIdle() }
+            defer {
+                dictationDelivering = false
+                updateMenu()
+            }
             var text = ""
             var failure: String?
             do {
@@ -1168,18 +1364,18 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }.value
             } catch {
                 failure = error.localizedDescription
+                dictationLog.error("recognize: failed: \(Diagnostics.code(error))")
             }
             dictationBusy = false
             updateMenu()
             if let failure {
-                dictationLog.error("recognize: failed: \(failure, privacy: .public)")
                 showAlert(tr("dictate.failed", "Dicteren mislukt"), failure)
                 return
             }
-            dictationLog.notice("recognize: \(text.count, privacy: .public) characters")
+            dictationLog.notice("recognize: \(text.count) characters")
             guard !text.isEmpty else { NSSound.beep(); return }
             let outcome = await Paste.deliver(Self.withTrailingSpace(text), paste: paste)
-            dictationLog.notice("deliver: \(outcome.rawValue, privacy: .public)")
+            dictationLog.notice("deliver: \(outcome.rawValue)")
             // Secure input: the text is on the clipboard; a sound says "paste it yourself" without
             // taking the focus. No paste permission: silent, pasting with ⌘V is the normal way and
             // automatic pasting optional (owner, 2026-11-17). Never ask for the permission here: a prompt or System
@@ -1203,7 +1399,19 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func toggleRecording() {
+    /// The menu, the shortcut and the selftest: a new recording goes to the top of the library.
+    @objc private func toggleRecording() { startOrStopRecording(intoFolder: nil) }
+
+    /// `intoFolder`: the library folder open in the window, for its record button (folders.md 10.4).
+    private func startOrStopRecording(intoFolder folderName: String?) {
+        #if DEBUG
+        if HandoffSelftest.isOn {
+            selftestRecording.toggle()
+            updateMarkShortcut()
+            updateMenu()
+            return
+        }
+        #endif
         if let recorder {
             stopRecording(recorder)
             return
@@ -1211,6 +1419,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard confirmRecordingNotice() else { return }
         Task {
             guard await Permissions.microphoneAllowed() else {
+                appLog.notice("recording: not started, no microphone permission")
                 showAlert(tr("record.notStarted", "Opname niet gestart"), Permissions.microphoneDenied)
                 return
             }
@@ -1231,6 +1440,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return min(here, there)
             }.value
             if let problem = Recorder.startProblem(freeBytes: free) {
+                appLog.notice("recording: not started, too little free space")
                 showAlert(tr("record.notStarted", "Opname niet gestart"), problem)
                 return
             }
@@ -1242,11 +1452,15 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     throw RecorderError(message: tr("record.folderFailed", "Kan de opnamemap %@ niet maken. Kies een andere map in Instellingen.", dir.path))
                 }
                 let now = Date()
-                let rec = Recorder(url: try OutputLocation.newRecording(title: OutputLocation.defaultTitle(for: now), date: now, in: dir))
+                // The folder's colour, for when it has to be made where the recording is written (staging).
+                let color = folderName.flatMap { name in Library.shared.folders.first { $0.name.lowercased() == name.lowercased() }?.color } ?? FolderColor.none
+                let rec = Recorder(url: try OutputLocation.newRecording(title: OutputLocation.defaultTitle(for: now), date: now, in: dir,
+                                                                        folder: folderName, color: color))
                 // The app delegate lives as long as the process, so capturing it strongly is fine.
                 rec.onFailure = { [weak rec] message in
                     MainActor.assumeIsolated { // delivered on the main queue
                         guard let rec, self.recorder === rec else { return }
+                        appLog.error("recording: stopped by a failure")
                         self.stopRecording(rec)
                         self.showAlert(tr("record.stopped", "Opname gestopt"), message)
                     }
@@ -1254,6 +1468,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // P7: the recording would take in the player's sound; it stays paused afterwards.
                 Playback.player.pause(reason: .recordingStarted)
                 try rec.start()
+                appLog.notice("recording: started" + (folderName == nil ? "" : " in a folder") + ", system audio \(systemAudio)")
                 recorder = rec
                 recordingFreeBytes = free
                 diskCheckedAt = Date()
@@ -1267,6 +1482,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 checkMicrophone(rec, elapsed: 0)
                 checkSystemAudio(rec)
             } catch {
+                appLog.error("recording: not started: \(Diagnostics.code(error))")
                 showAlert(tr("record.notStarted", "Opname niet gestart"), error.localizedDescription)
             }
             updateMenu()
@@ -1277,7 +1493,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// ⌃⌥⌘M is Band·je's only while recording: outside a recording another app may use it.
     private func updateMarkShortcut() {
-        guard recorder != nil else { Hotkey.unregister(.mark); return }
+        guard isRecordingNow, !shortcutsHandedOff else { Hotkey.unregister(.mark); return }
         let mark = Shortcut.mark
         Hotkey.register(.mark, key: mark.keyCode, modifiers: mark.modifiers, pressed: { [weak self] in self?.markMoment() })
     }
@@ -1285,6 +1501,12 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Markeer dit moment (menu, shortcut, the record screen's flag): a marker at the time in the
     /// audio written so far, into the recording's `.bandje.json` at once (it survives a crash).
     @objc private func markMoment() {
+        #if DEBUG
+        if HandoffSelftest.isOn {
+            if selftestRecording { HandoffSelftest.marks += 1 }
+            return
+        }
+        #endif
         guard let rec = recorder, rec.startDate != nil else { NSSound.beep(); return }
         let time = Double(rec.framesWritten) / FileWriter.fileSampleRate
         let folder = rec.url.deletingLastPathComponent()
@@ -1295,6 +1517,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func stopRecording(_ rec: Recorder) {
+        appLog.notice("recording: stopped after \(rec.startDate.map { Int(Date().timeIntervalSince($0)) } ?? 0) s")
         if let start = rec.startDate {
             Permissions.noteSystemAudio(peak: rec.stats.peak, seconds: Date().timeIntervalSince(start))
         }
@@ -1328,9 +1551,9 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         // Under a new name when it was taken in iCloud (" 2"): its cover follows.
                         m4a = Library.audioFile(in: moved) ?? moved.appendingPathComponent(m4a.lastPathComponent)
                         if moved.lastPathComponent != folder.lastPathComponent { Library.shared.noteOwnChange(moved) }
-                        UserDefaults.standard.removeObject(forKey: Self.pendingNoticeKey)
+                        Prefs.store.removeObject(forKey: Self.pendingNoticeKey)
                     } catch {
-                        NSLog("Bandje: the recording stays in the staging folder for now: \(error.localizedDescription)")
+                        appLog.error("recording: stays in the staging folder for now: \(Diagnostics.code(error))")
                         notePending(error)
                     }
                 } else if ICloudSync.isOn, inStaging {
@@ -1347,6 +1570,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 MainWindow.reveal(m4a, opening: true)  // the window opens with the recording just made
                 if Self.autoTranscribe { enqueueTranscription(m4a) }
             } catch {
+                appLog.error("recording: converting failed: \(Diagnostics.code(error))")
                 showAlert(tr("convert.failed", "Omzetten mislukt"), error.localizedDescription)
             }
             latestFolderStale = true
@@ -1375,7 +1599,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Instellingen › Transcriptie › Transcribeer automatisch (on by default).
     static var autoTranscribe: Bool {
-        UserDefaults.standard.object(forKey: "autoTranscribe") == nil || UserDefaults.standard.bool(forKey: "autoTranscribe")
+        Prefs.store.object(forKey: "autoTranscribe") == nil || Prefs.store.bool(forKey: "autoTranscribe")
     }
 
     /// Transcriptions run one at a time at low priority; a recording can start at any moment and
@@ -1422,6 +1646,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     audio = try await OutputLocation.prepareImport(folder: folder, copy: copy, original: url)
                 } catch {
                     if copy != url { try? FileManager.default.removeItem(at: folder) }
+                    appLog.error("import: failed: \(Diagnostics.code(error))")
                     problems.append(error.localizedDescription)
                     continue
                 }
@@ -1439,6 +1664,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func runNextTranscription() {
         guard transcribing == nil, !transcriptionQueue.isEmpty else { return }
         guard Transcriber.modelsPresent() else {
+            appLog.error("transcription: not started, speech models missing")
             transcriptionQueue.removeAll()
             showAlert(tr("transcribe.none", "Geen transcriptie"), Transcriber.missingModels)
             return
@@ -1447,6 +1673,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Freemium: checked again here, as a queued one may come after the last free one finished.
         // A manual one asks (and continues after a purchase); an automatic one just doesn't start.
         guard Store.mayTranscribe(audio: job.audio) else {
+            appLog.notice("transcription: not started, free transcriptions used")
             if !job.automatic {
                 Paywall.show(.transcribe) { [weak self] in
                     self?.transcriptionQueue.append(job)
@@ -1457,6 +1684,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         let audio = job.audio
+        appLog.notice("transcription: started (\(job.automatic ? "automatic" : "by hand"), \(job.ownRecording ? "own recording" : "other audio"))")
         transcribing = audio
         transcriptionStatus = tr("status.transcribing", "Transcriberen…")
         transcriptionFraction = nil
@@ -1529,8 +1757,10 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         transcriptionFraction = nil
         switch result {
         case .failure(let error):
+            appLog.error("transcription: failed: \(Diagnostics.code(error))")
             showAlert(tr("transcribe.failed", "Transcriberen mislukt"), "\(audio.lastPathComponent): \(error.localizedDescription)")
         case .success(let md):
+            appLog.notice("transcription: finished")
             let json = md.deletingPathExtension().appendingPathExtension("json")
             lastTranscript = json
             Store.noteTranscribed(json: json)
@@ -1556,10 +1786,11 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// user chose that in Instellingen; otherwise menu bar only.
     private func updateDockPolicy() {
         let regular = LaunchPolicy.dockIcon(windowVisible: MainWindow.isOpen, minimized: MainWindow.isMinimized,
-                                            alwaysInDock: UserDefaults.standard.bool(forKey: "showInDock"))
+                                            alwaysInDock: Prefs.store.bool(forKey: "showInDock"))
         if regular, NSApp.mainMenu == nil {
             NSApp.mainMenu = Self.makeMainMenu()
             NSApp.mainMenu?.items.first?.submenu?.delegate = self  // hides the Buy items already owned
+            Self.mainFoldersMenu?.delegate = self
         }
         NSApp.setActivationPolicy(regular ? .regular : .accessory)
     }
@@ -1579,7 +1810,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func restorePurchases() { Task { await Store.restore(alert: true) } }
 
-    /// Settings › Aankopen with the App Store's redeem sheet.
+    /// Settings › Aankopen with the App Store's redeem sheet (notarized build: the license key sheet).
     @objc private func redeemCode() {
         PurchasesSettings.redeemOnAppear = true
         openSettings(tab: SettingsWindow.purchasesTab)
@@ -1602,8 +1833,8 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             i.keyEquivalentModifierMask = mods
             return i
         }
-        var app = [
-            it(tr("menu.about", "Over Band·je"), #selector(BandjeApp.showAbout), ""),
+        var app = [it(tr("menu.about", "Over Band·je"), #selector(BandjeApp.showAbout), "")]
+        app += [
             .separator(),
             it(tr("menu.settings", "Instellingen…"), #selector(BandjeApp.showSettings), ","),
         ]
@@ -1638,6 +1869,10 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .separator(),
             it(tr("window.print", "Druk af…"), #selector(BandjeApp.printTranscript), "p"),
         ])
+        // Folders (../specs/folders.md 5): New Folder…, then the folders; filled when opened.
+        // ⇧⌘N is there before the menu is first opened (the delegate fills the rest).
+        submenu(tr("menu.folders", "Mappen"), [it(tr("folder.new.menu", "Nieuwe map…"), #selector(BandjeApp.newFolderFromMenu), "N", [.command, .shift])])
+        mainFoldersMenu = main.items.last?.submenu
         // Templates for summaries (owner): only where summaries exist (see `summariesAvailable`).
         submenu(tr("menu.summarize", "Samenvatten"), [
             it(tr("menu.templates.new", "Nieuw template"), #selector(BandjeApp.newTemplate), ""),
@@ -1665,6 +1900,8 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.windowsMenu = main.items.last?.submenu
         submenu(tr("menu.help", "Help"), [
             it(tr("menu.helpBook", "Band·je-help"), #selector(BandjeApp.showHelp), "?"),
+            .separator(),
+            it(tr("menu.exportDiagnostics", "Exporteer diagnose…"), #selector(BandjeApp.exportDiagnostics), ""),
         ])
         NSApp.helpMenu = main.items.last?.submenu  // macOS adds its search field
         return main
@@ -1762,6 +1999,77 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         chooseMenu.addItem(other)
     }
 
+    /// "Ook Band·je op je iPhone of iPad?" (../specs/folders.md 1): once, a little after launch,
+    /// with iCloud sync on and recordings there; not over the welcome. Remembered in `Prefs.store`
+    /// under `UpdateNotice.key` ("shownUpdateOtherDevices120"), shared by the App Store and direct builds.
+    private func showUpdateNoticeSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            guard ICloudSync.isActive, !Activity.shared.showsWelcome,
+                  UpdateNotice.shouldShow(syncOn: true, hasRecordings: !OutputLocation.allRecordingFolders(in: OutputLocation.directory).isEmpty,
+                                          defaults: Prefs.store) else { return }
+            UpdateNotice.markShown(Prefs.store)
+            NSApp.activate()
+            let alert = NSAlert()
+            alert.messageText = tr("update.otherDevices.title", "Gebruik je Band·je ook op je iPhone of iPad?")
+            alert.informativeText = tr("update.otherDevices.text", "Werk het daar ook bij naar 1.2, zodat je de nieuwe functies overal kunt gebruiken, zoals mappen.")
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+        }
+    }
+
+    enum FoldersMenuEntry: Equatable { case folder(String), top, separator, newFolder }
+
+    /// Menu Mappen (spec 5): the folders A–Z, then "Opnames" (the top of the list), a divider and
+    /// New Folder…; with no folders only New Folder….
+    static func foldersMenuLayout(_ names: [String]) -> [FoldersMenuEntry] {
+        guard !names.isEmpty else { return [.newFolder] }
+        return names.map(FoldersMenuEntry.folder) + [.top, .separator, .newFolder]
+    }
+
+    /// Fills a Mappen menu (status menu and main menu); choosing a folder opens it in the window.
+    private func fillFoldersMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let folders = Library.shared.folders
+        for entry in Self.foldersMenuLayout(folders.map(\.name)) {
+            switch entry {
+            case .folder(let name):
+                let it = NSMenuItem(title: name, action: #selector(openFolderFromMenu(_:)), keyEquivalent: "")
+                it.target = self
+                it.representedObject = name
+                let color = folders.first { $0.name == name }?.color ?? FolderColor.none
+                it.image = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: nil)
+                it.image?.isTemplate = color == .none
+                if color != .none, let image = it.image?.withSymbolConfiguration(.init(paletteColors: [NSColor(color.tint)])) {
+                    it.image = image
+                }
+                menu.addItem(it)
+            case .top:
+                let top = NSMenuItem(title: tr("folder.top", "Opnames"), action: #selector(openFolderFromMenu(_:)), keyEquivalent: "")
+                top.target = self
+                menu.addItem(top)
+            case .separator:
+                menu.addItem(.separator())
+            case .newFolder:
+                let new = NSMenuItem(title: tr("folder.new.menu", "Nieuwe map…"), action: #selector(newFolderFromMenu),
+                                     keyEquivalent: menu === Self.mainFoldersMenu ? "N" : "")
+                new.keyEquivalentModifierMask = [.command, .shift]
+                new.target = self
+                menu.addItem(new)
+            }
+        }
+    }
+
+    @objc private func newFolderFromMenu() {
+        MainWindow.show()
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .bandjeNewFolder, object: nil) }
+    }
+
+    @objc private func openFolderFromMenu(_ sender: NSMenuItem) {
+        MainWindow.show()
+        let name = sender.representedObject as? String
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .bandjeOpenFolder, object: name) }
+    }
+
     @objc private func chooseRecording(_ sender: NSMenuItem) {
         guard let json = (sender.representedObject as? URL) ?? chooseTranscript(),
               FileManager.default.fileExists(atPath: json.path) else { return }
@@ -1803,9 +2111,11 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             transcript = try TranscriptWriter.read(json: json)
         } catch {
+            appLog.error("summary: transcript not read: \(Diagnostics.code(error))")
             showAlert(tr("summary.failed", "Samenvatten mislukt"), error.localizedDescription)
             return
         }
+        appLog.notice("summary: started")
         summarizing = true
         summarizingJSON = json
         summaryPercent = -1
@@ -1836,12 +2146,15 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.updateMenu()
                 switch result {
                 case .success:
+                    appLog.notice("summary: finished")
                     self.announceDone(tr("done.summary", "Samenvatting klaar: %@", template.name), json: json)
                     LibraryWatcher.shared.changed()
                     // Only in a window that is open: a finished job never opens it (the check mark
                     // on the cassette and the menu line say it is done).
                     MainWindow.reveal(json)
-                case .failure(let error): self.showAlert(tr("summary.failed", "Samenvatten mislukt"), error.localizedDescription)
+                case .failure(let error):
+                    appLog.error("summary: failed: \(Diagnostics.code(error))")
+                    self.showAlert(tr("summary.failed", "Samenvatten mislukt"), error.localizedDescription)
                 }
             }
         }
@@ -1904,8 +2217,12 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// The Apple Help book in the bundle (`Bandje.help`, built from Resources/Help by scripts/make-help.py).
+    @objc private func exportDiagnostics() {
+        DiagnosticsReport.export { self.showAlert(tr("diagnostics.failed", "Diagnose niet bewaard"), $0) }
+    }
+
     @objc private func showHelp() {
-        UserDefaults.standard.set(true, forKey: "helpOpened")
+        Prefs.store.set(true, forKey: "helpOpened")
         helpItem?.subtitle = nil
         NSApp.activate()
         NSApp.showHelp(nil)
@@ -2034,10 +2351,14 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func updateMenu() {
+        #if APPSTORE
+        applyHandoff()
+        #endif
         // The window reads the same state.
         let window = Activity.shared
         window.isRecording = recorder != nil
         window.recordingTitle = recorder?.url.deletingLastPathComponent().lastPathComponent
+        window.recordingFolder = recorder.flatMap { OutputLocation.folderName(of: $0.url.deletingLastPathComponent()) }
         window.recordingStarted = recorder?.startDate
         window.transcribing = transcribing
         window.transcriptionStatus = transcriptionStatus
@@ -2236,6 +2557,9 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.05) { [weak self] in
             guard let self, self.pasteHintUntil == until else { return }
             self.updateClock()
+            #if APPSTORE
+            self.applyHandoff() // the hint is gone: a waiting handoff may go ahead
+            #endif
         }
     }
 
@@ -2312,6 +2636,9 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showAlert(_ title: String, _ text: String) {
+        #if DEBUG
+        if HandoffSelftest.isOn { HandoffSelftest.alerts.append(title + " | " + text); return }
+        #endif
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = title
@@ -2319,3 +2646,112 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.runModal()
     }
 }
+
+#if DEBUG
+/// `--selftest-handoff` (`HandoffSelftest`): the state the live tests check, and their commands.
+extension BandjeApp {
+    fileprivate func startHandoffSelftest() {
+        guard HandoffSelftest.isOn else { return }
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handoffSelftestTick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        handoffSelftestTick()
+    }
+
+    private func handoffSelftestTick() {
+        if let cmd = HandoffSelftest.command(after: selftestCommandSeq), let seq = cmd["seq"] as? Int {
+            selftestCommandSeq = seq
+            runHandoffSelftestCommand(cmd)
+        }
+        HandoffSelftest.write(handoffSelftestState())
+    }
+
+    private func runHandoffSelftestCommand(_ cmd: [String: Any]) {
+        func shortcut(_ name: String, _ current: Shortcut) -> Shortcut {
+            guard let v = (cmd["shortcuts"] as? [String: Any])?[name] as? [Int], v.count == 2 else { return current }
+            return Shortcut(keyCode: v[0], modifiers: v[1])
+        }
+        switch cmd["do"] as? String {
+        case "record":
+            toggleRecording()
+        case "press":
+            let id: Hotkey.ID = ["record": .record, "dictate": .dictate, "mark": .mark][cmd["id"] as? String ?? ""] ?? .record
+            selftestPressed.append(Hotkey.selftestPress(id))
+        case "release":
+            let id: Hotkey.ID = ["record": .record, "dictate": .dictate, "mark": .mark][cmd["id"] as? String ?? ""] ?? .record
+            selftestPressed.append(Hotkey.selftestRelease(id))
+        case "set-shortcuts":
+            // As Settings › Shortcuts applies them.
+            let problem = registerShortcuts(shortcut("record", Shortcut.record), shortcut("dictate", Shortcut.dictate),
+                                            shortcut("mark", Shortcut.mark))
+            if let problem { HandoffSelftest.alerts.append("settings: " + problem) }
+        case "paste-hint":
+            showPasteHint()
+        case "quit":
+            NSApp.terminate(nil)
+        default:
+            HandoffSelftest.alerts.append("selftest: unknown command \(cmd["do"] ?? "nil")")
+        }
+    }
+
+    private func handoffSelftestState() -> [String: Any] {
+        let names: [UInt32: String] = [Hotkey.ID.record.rawValue: "record", Hotkey.ID.dictate.rawValue: "dictate",
+                                       Hotkey.ID.mark.rawValue: "mark", Hotkey.ID.dictateReturn.rawValue: "dictateReturn",
+                                       Hotkey.ID.dictateEnter.rawValue: "dictateEnter", Hotkey.ID.dictateEscape.rawValue: "dictateEscape"]
+        var registered: [String: [Int]] = [:]
+        for (id, keys) in Hotkey.selftestKeys { registered[names[id] ?? "\(id)"] = keys }
+        #if APPSTORE
+        let released = handoff.released, otherRunning = handoff.otherRunning, busy = handoff.busy
+        #else
+        let released = false, otherRunning = false, busy = false
+        #endif
+        let me = Bundle.main.bundleIdentifier ?? ""
+        let standard = UserDefaults.standard.persistentDomain(forName: me) ?? [:]
+        let suite = HandoffSelftest.suiteName.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
+        var state: [String: Any] = [
+            "pid": Int(getpid()),
+            "bundleID": me,
+            "appStore": {
+                #if APPSTORE
+                true
+                #else
+                false
+                #endif
+            }(),
+            "seq": selftestCommandSeq,
+            "suite": HandoffSelftest.suiteName ?? NSNull(),
+            "storeIsSuite": Prefs.selftestUsesSuite,
+            "released": released,
+            "otherRunning": otherRunning,
+            "otherSeen": otherBuildSeenForSelftest ?? NSNull(),
+            "busy": busy,
+            "recording": isRecordingNow,
+            "dictating": dictation != nil,
+            "active": NSApp.isActive,
+            "marks": HandoffSelftest.marks,
+            "registeredAgain": HandoffSelftest.registeredAgain,
+            "direct": {
+                false
+            }(),
+            "pasteHint": pasteHintUntil.map { $0 > Date() } ?? false,
+            "statusItemVisible": statusItem?.isVisible ?? false,
+            "registered": registered,
+            "shortcuts": ["record": [Shortcut.record.keyCode, Shortcut.record.modifiers],
+                          "dictate": [Shortcut.dictate.keyCode, Shortcut.dictate.modifiers],
+                          "mark": [Shortcut.mark.keyCode, Shortcut.mark.modifiers]],
+            "pressed": selftestPressed,
+            "alerts": HandoffSelftest.alerts,
+            "panels": HandoffSelftest.panels,
+            "folderReachable": selftestFolderReachable,
+            "chosen": OutputLocation.selftestChosen?.path ?? NSNull(),
+            "localDirectory": OutputLocation.localDirectory.path,
+            "suiteValues": suite,
+            "standardValues": standard.filter { !$0.key.hasPrefix("NS") },
+            "appleLanguages": standard["AppleLanguages"] ?? NSNull(),
+        ]
+        state["time"] = Date().timeIntervalSince1970
+        return state
+    }
+}
+#endif

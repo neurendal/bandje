@@ -12,6 +12,10 @@ struct BandjeApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // The diagnostics log the user can share from Settings (BandjeKit `Diagnostics`): events
+        // and counts only, never titles or text. In Library, so not in Files and never in iCloud.
+        Diagnostics.configure(file: URL.libraryDirectory.appending(path: "Diagnostics/diagnostics.log"))
+        Diagnostics.log("launch \(DiagnosticsReport.version), iOS \(UIDevice.current.systemVersion), \(UIDevice.current.model)")
         #if DEBUG
         Selftest.startIfRequested()
         // Automated runs never play out loud on the Mac running the simulator.
@@ -21,7 +25,11 @@ struct BandjeApp: App {
         try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appending(path: "Share", directoryHint: .isDirectory))
         // Purchases (specs/purchase.md): listens for transactions from launch, then looks up what
         // is owned. Never shows anything at launch.
-        Purchases.shared.start(override: Self.purchaseOverride)
+        Purchases.shared.start(override: Self.purchaseOverride, source: Self.purchaseSource)
+        #if LICENSE
+        // The website license (private build, Licensing/): unlocks from the Keychain, no UI at launch.
+        LicenseController.shared.start()
+        #endif
         // The audio session, Now Playing and the lock screen commands (specs/player.md).
         Playback.start()
         // Recordings from the Watch (docs/watch.md): also when iOS starts Band·je in the background for one.
@@ -45,6 +53,22 @@ struct BandjeApp: App {
         return nil
     }
 
+    /// DEBUG only: `-purchaseState none`: nothing bought, not an existing customer, and no StoreKit
+    /// (no App Store sign-in in a test run). Unlike `free`, an unlock from outside the App Store
+    /// (the license build's `licenseUnlimited`) still counts: the license UI tests use it.
+    private static var purchaseSource: (any EntitlementSource)? {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "purchaseState") == "none" { return NothingOwned() }
+        #endif
+        return nil
+    }
+
+    #if DEBUG
+    private struct NothingOwned: EntitlementSource {
+        func current() async -> (unlimited: Bool, dictation: Bool) { (false, false) }
+    }
+    #endif
+
     /// Not in tests and selftests: they measure the models' first run themselves.
     private static var prepareModelsAtLaunch: Bool {
         #if DEBUG
@@ -61,6 +85,9 @@ struct BandjeApp: App {
                 .environment(player)
                 .environment(transcriptions)
                 .environment(summaries)
+                #if LICENSE
+                .licenseHandover()
+                #endif
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { Playback.player.saveNow() }  // P15
@@ -68,6 +95,9 @@ struct BandjeApp: App {
                 // A purchase on another device, a refund, or the existing-customer check that could
                 // not be read at launch (offline).
                 Task { await Purchases.shared.refresh() }
+                #if LICENSE
+                Task { await LicenseController.shared.refresh() }
+                #endif
                 Task {
                     await library.pickUpInbox()
                     await library.importFromWatch()

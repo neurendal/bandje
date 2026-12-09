@@ -74,6 +74,19 @@ A marker is a small flag at a moment in the recording, so you can find it again.
 - Removing: right-click the marker and choose **Remove Marker**. Made a mistake? Click **Undo** in the message that stays for a few seconds.
 - Markers and notes are also in the transcript (`.md`), the PDF, the printout and the web page, as a line `🚩 12:34 note` under the paragraph the marker falls in. When you sync with iCloud, markers set on your iPhone show on your Mac, and the other way round.
 
+### Folders
+Keep recordings together, for a project, a client or a book.
+
+- **Folders › New Folder…** (⇧⌘N): give it a name and a colour. The colour is also the folder's tag in Finder.
+- Folders are at the top of the list. Click one to open it; the round back button at the top (or ⌘[) goes back. The recording you are listening to stays open.
+- Moving: right-click a recording, or use **More** next to it, and choose **Move to Folder**. With no folders yet, **Create Folder…** makes one and moves the recording into it. **Home**, at the top of that menu, takes it out of its folder again.
+- With a folder open, the record button in the window records into that folder. A recording started from the menu bar or with the shortcut goes to the top of the list.
+- Several at once: ⌘-click or ⇧-click recordings (⌘A selects all), then right-click them for **Move to Folder** or **Delete Recordings…**. Deleting several asks twice: type the word shown.
+- Right-click a folder for **Name and Colour…**, **Export…** (one Markdown, PDF or text file with all its recordings, oldest or newest first, with or without summaries) and **Delete…**. A folder with recordings asks twice: type the word shown. The folder and its recordings go to the Trash.
+- Search at the top finds recordings in every folder; inside a folder it searches only that folder.
+- Folders sync with iCloud like recordings do. Update Band·je on your iPhone and iPad to 1.2 too: older versions don't show recordings that are in a folder.
+- Prefer a short list? Turn off **Show folders in the list** in [Settings](#settings) › Storage and open folders from the **Folders** menu, also in the menu bar menu.
+
 ## Dictation {#dictation}
 Press ⌃⌥⌘D, speak, and your text is on the clipboard. Paste it with ⌘V where your cursor is: in a chat, an email, an editor or Terminal.
 
@@ -252,6 +265,9 @@ Summaries need macOS 26 or later with Apple Intelligence turned on in System Set
 
 ### The shortcut doesn't work
 Another app may use the same combination. Choose a different one in [Settings](#settings).
+
+### Diagnostics for support
+Choose **Help › Export Diagnostics…** (or hold ⌥ in Band·je's menu bar menu) and save the file to send it to support. It only contains what happened in Band·je, your settings and counts: no recording titles, no transcripts, no audio. Band·je never sends it by itself.
 
 ## About Band·je {#about}
 Band·je is made by Neurendal B.V. in the Netherlands.

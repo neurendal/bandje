@@ -212,6 +212,10 @@ struct RecordingView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        // The list's right-click › Naam en kleur… on this recording.
+        .onReceive(NotificationCenter.default.publisher(for: .bandjeRenameRecording)) { note in
+            if (note.object as? URL) == recording.folder, !isBusy { renaming = true }
+        }
         .sheet(isPresented: $renaming) {
             RenameSheet(recording: recording) { title, color in rename(to: title, color: color) }
         }
@@ -526,6 +530,7 @@ struct RecordingView: View {
                 Button(tr("window.showInFinder", "Toon in Finder")) {
                     NSWorkspace.shared.activateFileViewerSelecting([recording.audio ?? recording.folder])
                 }
+                MoveToFolderMenu(recording: recording)
                 Divider()
                 Button(tr("window.delete", "Verwijder…"), role: .destructive) { deleting = true }.disabled(isBusy)
             } label: {
@@ -924,6 +929,20 @@ struct TranscriptBody: View {
         return label + "\n" + turn.sentences.map(\.text).joined(separator: " ")
     }
 
+    /// The sentences around the markers as plain text (specs/markers.md 10): all markers, or only
+    /// the one at `time`.
+    nonisolated static func passagesText(_ markers: Markers, in turns: [TranscriptTurn], transcript: Transcript,
+                                         only time: Double? = nil) -> String {
+        let parts = turns.flatMap { turn in
+            turn.sentences.map { TranscriptPart(start: $0.start, end: $0.end,
+                                                speaker: turn.speaker.isEmpty ? "" : transcript.name(of: turn.speaker),
+                                                text: $0.text) }
+        }
+        let chosen = time.map { Markers(times: [$0], notes: markers.notes) } ?? markers
+        let heading = time == nil ? tr("marker.passages.heading", "%@: gemarkeerde passages", transcript.title) : transcript.title
+        return chosen.passagesText(chosen.passages(in: parts), heading: heading, clock: TranscriptWriter.shortClock)
+    }
+
     /// Per turn the markers in it (specs/markers.md 6): the sentence each falls in (the one whose
     /// start ≤ time < next start) and the marker's time.
     nonisolated static func flags(_ markers: Markers, in turns: [TranscriptTurn]) -> [Int: [TurnView.Flag]] {
@@ -975,6 +994,11 @@ struct TranscriptBody: View {
                                         RecordingView.copy(Self.copyText(of: turn, in: transcript))
                                     }
                                     Button(tr("window.copy.transcript", "Kopieer alles"), action: onCopyTranscript)
+                                    if !markers.isEmpty {
+                                        Button(tr("marker.copyPassages", "Kopieer gemarkeerde passages")) {
+                                            RecordingView.copy(Self.passagesText(markers, in: turns, transcript: transcript))
+                                        }
+                                    }
                                 }
                             // Under the paragraph a line per marker: its time (play) and note (edit).
                             markerRows(turnFlags.map(\.time))
@@ -1007,7 +1031,10 @@ struct TranscriptBody: View {
     @ViewBuilder private func markerRows(_ times: [Double]) -> some View {
         ForEach(times, id: \.self) { time in
             MarkerRow(time: time, note: markers.note(at: time), onPlay: { onSeek(time) },
-                      onEdit: { onEditNote(time) }, onRemove: { onRemoveMarker(time) })
+                      onEdit: { onEditNote(time) }, onRemove: { onRemoveMarker(time) },
+                      onCopy: turns.isEmpty ? nil : {
+                          RecordingView.copy(Self.passagesText(markers, in: turns, transcript: transcript, only: time))
+                      })
         }
     }
 }
@@ -1020,6 +1047,8 @@ struct MarkerRow: View {
     let onPlay: () -> Void
     let onEdit: () -> Void
     let onRemove: () -> Void
+    /// Kopieer passage: the sentences around this marker (specs/markers.md 10).
+    var onCopy: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1040,6 +1069,7 @@ struct MarkerRow: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button(tr("marker.note", "Notitie…"), action: onEdit)
+            if let onCopy { Button(tr("marker.copyPassage", "Kopieer passage"), action: onCopy) }
             Button(tr("marker.remove", "Verwijder marker"), role: .destructive, action: onRemove)
         }
         .accessibilityElement(children: .combine)
@@ -1103,7 +1133,7 @@ struct ShareChooser: View {
         self.summaries = summaries
         self.done = done
         _chosen = State(initialValue: Set(summaries.indices))
-        _format = AppStorage(wrappedValue: action.formats[0].rawValue, "shareFormat.\(action.rawValue)")
+        _format = AppStorage(wrappedValue: action.formats[0].rawValue, "shareFormat.\(action.rawValue)", store: Prefs.store)
     }
 
     /// The remembered format, if this action still offers it.

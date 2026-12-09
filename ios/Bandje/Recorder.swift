@@ -20,6 +20,12 @@ struct RecorderError: LocalizedError, CustomLocalizedStringResourceConvertible {
     static var noInput: RecorderError {
         RecorderError(message: String(localized: "No microphone available."))
     }
+    static var liveActivitiesOff: RecorderError {
+        RecorderError(message: String(localized: "To start recording from the Action button, Control Centre or Shortcuts, Bandje needs Live Activities. Allow them in Settings > Apps > Bandje."))
+    }
+    static var liveActivityFailed: RecorderError {
+        RecorderError(message: String(localized: "Bandje could not show the recording on the Lock Screen, so it did not start. Open Bandje to record."))
+    }
     static var diskFull: RecorderError {
         RecorderError(message: String(localized: "There is not enough free space on this \(Device.name) to record. Free up space and try again."))
     }
@@ -41,7 +47,9 @@ final class Recorder {
     /// The longest recording (owner, 2026-11-09): about 4 GB of CAF before it becomes `.m4a`.
     nonisolated static let maxDuration: TimeInterval = 12 * 3600
 
-    private(set) var state: State = .idle
+    private(set) var state: State = .idle {
+        didSet { if (oldValue == .idle) != (state == .idle) { Playback.recorderBecame(idle: state == .idle) } }
+    }
     /// Recorded time, pauses excluded.
     private(set) var elapsed: TimeInterval = 0
     /// RMS of the latest buffer, 0…1.
@@ -112,7 +120,9 @@ final class Recorder {
     }
 
     /// Starts a new recording from the microphone, or from `source` (the DEBUG fake mic).
-    func start(source given: (any CaptureSource)? = nil) async throws {
+    /// `folder`: the library folder open in the list when its record button was tapped (folders.md
+    /// 10.4); nil for everything else (intents, the Action button, the Control).
+    func start(source given: (any CaptureSource)? = nil, folder: String? = nil, color: FolderColor = .none) async throws {
         guard state == .idle, !starting else { return }
         starting = true
         defer { starting = false }
@@ -131,14 +141,18 @@ final class Recorder {
         let disk = DiskSpace.level(at: Storage.documents)
         guard disk != .tooLow else { throw RecorderError.diskFull }
         let date = Date()
-        let caf = try Storage.newRecording(title: Storage.defaultTitle(for: date), date: date)
+        let caf = try Storage.newRecording(title: Storage.defaultTitle(for: date), date: date, folder: folder, color: color)
         let folder = caf.deletingLastPathComponent()
+        // The Live Activity first, then the microphone: from the background (an intent) iOS
+        // refuses the audio session until the activity is there.
+        LiveRecording.shared.begin(title: folder.lastPathComponent)
         let writer: CAFWriter
         do {
             writer = try CAFWriter(url: caf)
             try source.start(sink: { [writer] samples, rate in writer.append(samples, rate: rate) },
                              onEnd: { [weak self] in Task { @MainActor in _ = await self?.stop() } })
         } catch {
+            LiveRecording.shared.cancelBegin()
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
@@ -308,6 +322,31 @@ final class Recorder {
         log("marker")
     }
 
+    /// Stops and throws the recording away (nothing is kept): an intent started it, but iOS would
+    /// end Bandje because no Live Activity could be shown (`RecordingCommands.startFromIntent`).
+    func discard() async {
+        guard isActive, let writer, let folder else { return }
+        source?.stop()  // gives the audio session back right away
+        source = nil
+        ticker?.cancel()
+        ticker = nil
+        diskWatch?.cancel()
+        diskWatch = nil
+        await Task.detached { writer.finish() }.value
+        try? FileManager.default.removeItem(at: folder)
+        self.writer = nil
+        self.folder = nil
+        meta = nil
+        markers = []
+        elapsed = 0
+        level = 0
+        diskLow = false
+        state = .idle
+        refreshInputs()
+        LiveRecording.shared.sync(self)
+        log("discarded")
+    }
+
     /// Stops, closes the CAF and converts it to `.m4a`. Returns the recording's folder.
     @discardableResult
     func stop() async -> URL? {
@@ -344,11 +383,11 @@ final class Recorder {
             if stopNotice == nil {
                 stopNotice = String(localized: "The recording has been saved, but could not be converted yet. Bandje tries again at the next launch, when there is enough free space.")
             }
-            log("convert-failed")
+            log("convert-failed, \(Diagnostics.code(error)), \(Int(seconds)) s")
         } else {
             meta?.recording = nil
             try? meta?.write(to: folder)
-            log("stopped")
+            log("stopped, \(Int(seconds)) s")
         }
         self.writer = nil
         self.folder = nil
@@ -401,6 +440,7 @@ final class Recorder {
     }
 
     private func log(_ event: String) {
+        Diagnostics.log("recorder: \(event)")
         #if DEBUG
         events.append(event)
         #endif
@@ -443,13 +483,25 @@ final class MicSource: CaptureSource, @unchecked Sendable {
     private var observer: NSObjectProtocol?
     /// Called (on the main thread) when the input could not be restarted, also after a retry.
     var onRestartFailed: (@MainActor () -> Void)?
+    /// How the last start activated the session, for the intent's error message. Main thread only.
+    nonisolated(unsafe) static var activation = ""
 
     func start(sink: @escaping @Sendable ([Float], Double) -> Void, onEnd: @escaping @Sendable () -> Void) throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default,
-                                options: [.defaultToSpeaker, .allowBluetoothHFP, .bluetoothHighQualityRecording])
+        Self.activation = "normal"
+        let options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothHFP, .bluetoothHighQualityRecording]
+        try session.setCategory(.playAndRecord, mode: .default, options: options)
         try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
-        try session.setActive(true)
+        do {
+            try session.setActive(true)
+        } catch {
+            // From the background (Action button, Control Centre, Shortcuts) iOS may refuse a
+            // session that interrupts other audio; a mixable one is allowed.
+            Self.activation = "retried mixable after \((error as NSError).code)"
+            try session.setCategory(.playAndRecord, mode: .default, options: options.union(.mixWithOthers))
+            try session.setActive(true)
+            Self.activation = "mixable"
+        }
         self.sink = sink
         // The engine stops itself when the input changes (AirPods in/out): rebuild the tap at
         // the new format. The writer converts any rate to the file's.

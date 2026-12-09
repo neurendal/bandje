@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import BandjeKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings and about (SPEC 3.4): version, settings, privacy, phone calls, the Desert Ant Labs
 /// attribution with the model licences (texts from the Mac `About.swift`), and the
@@ -10,6 +11,7 @@ struct AboutView: View {
     @AppStorage("autoTranscribe") private var autoTranscribe = false
     @AppStorage("detectSpeakers") private var detectSpeakers = true
     @AppStorage(LocationTag.settingKey) private var saveLocation = false
+    @AppStorage("showFoldersInList") private var showFolders = true
     private var sync = CloudSync.shared
 
     private static let neurendal = URL(string: "https://neurendal.com")!
@@ -84,6 +86,9 @@ struct AboutView: View {
                     if let error = sync.errorMessage {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
+                    Toggle("Show folders in the list", isOn: $showFolders)
+                        .tint(.green)
+                        .accessibilityIdentifier("showFoldersToggle")
                 } header: {
                     Text("Recordings")
                 } footer: {
@@ -154,6 +159,17 @@ struct AboutView: View {
                         .font(.subheadline)
                 } header: {
                     Text("Models")
+                }
+
+                Section {
+                    ShareLink(item: DiagnosticsFile(), preview: SharePreview(String(localized: "Band·je diagnostics"))) {
+                        Label("Share Diagnostics…", systemImage: "stethoscope")
+                    }
+                    .accessibilityIdentifier("shareDiagnostics")
+                } header: {
+                    Text("Diagnostics")
+                } footer: {
+                    Text(DiagnosticsReport.privacyLine)
                 }
 
                 Section {
@@ -366,6 +382,7 @@ enum ReviewPrompt {
 struct OnboardingView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(LocationTag.settingKey) private var saveLocation = false
+    @AppStorage("showFoldersInList") private var showFolders = true
     @State private var syncOn = false
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     private var sync = CloudSync.shared
@@ -490,8 +507,9 @@ struct OnboardingView: View {
     private var freeToStart: some View {
         let status = Store.status(purchases)
         // Unknown yet (`.unlocked`: the App Store not read) still shows what is free: a new user's
-        // first launch is not thanked for a purchase.
-        let unlocked = status == .bought || status == .existing
+        // first launch is not thanked for a purchase. An active license from outside the App Store
+        // (the private license build's `licenseUnlimited`, never set in the public build) is known.
+        let unlocked = status == .bought || status == .existing || (status == .unlocked && purchases.licenseUnlimited)
         return VStack(alignment: .leading, spacing: 6) {
             Text("Free to start")
                 .font(.footnote.weight(.semibold))
@@ -522,6 +540,9 @@ struct OnboardingView: View {
                     .font(.subheadline)
                     .disabled(restoring)
                     .accessibilityIdentifier("onboardingRestore")
+                    #if LICENSE
+                    LicenseOnboardingButton()
+                    #endif
                     if let restoreMessage {
                         Text(restoreMessage).font(.footnote).foregroundStyle(.secondary)
                     }
@@ -553,5 +574,53 @@ struct OnboardingView: View {
         RecordingCommands.consentShown = true  // the notice was on this screen
         if syncOn { Task { await sync.turnOn() } }
         dismiss()
+    }
+}
+
+/// The diagnostics the user can share with support (BandjeKit `Diagnostics`): what happened in the
+/// app, settings and counts. Never a title, a file name, transcript text or anything about the user.
+enum DiagnosticsReport {
+    static var privacyLine: String {
+        String(localized: "Only what happened in Band·je. No data about you or your recordings: no titles, no transcripts, no audio.")
+    }
+
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+    }
+
+    /// "12 recordings (8 transcribed, 10 in iCloud, 3 audio still in iCloud), 2 folders"
+    static func counts(_ recordings: [Recording], folders: Int) -> String {
+        let transcribed = recordings.filter { $0.transcript != nil }.count
+        let inCloud = recordings.filter { Storage.isInCloud($0.folder) }.count
+        let notHere = recordings.filter { !$0.audioIsLocal }.count
+        return "\(recordings.count) recordings (\(transcribed) transcribed, \(inCloud) in iCloud, \(notHere) audio still in iCloud), \(folders) folders"
+    }
+
+    @MainActor static func header() -> [String] {
+        let defaults = UserDefaults.standard
+        let sync = CloudSync.shared
+        let purchases = Purchases.shared
+        return [
+            privacyLine,
+            "",
+            "Band·je for iOS \(version)",
+            "iOS \(UIDevice.current.systemVersion), \(UIDevice.current.model), \(Locale.preferredLanguages.first ?? "?")",
+            "Created \(Date().formatted(.iso8601))",
+            "Transcribe automatically: \(defaults.bool(forKey: "autoTranscribe")), recognise speakers: \(defaults.object(forKey: "detectSpeakers") as? Bool ?? true)",
+            "iCloud sync setting: \(defaults.bool(forKey: CloudSync.settingKey)), syncing: \(sync.isOn), iCloud available: \(sync.isAvailable), unreachable: \(sync.isUnreachable), recordings seen in iCloud: \(defaults.integer(forKey: CloudSync.seenKey))",
+            "Unlimited: \(purchases.hasUnlimited), free transcriptions left: \(purchases.transcriptionsLeft)",
+            "Library: " + counts(Library.shared.recordings, folders: Library.shared.folders.count),
+        ]
+    }
+}
+
+/// Made when the user shares it, so it holds the log up to that moment.
+struct DiagnosticsFile: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .plainText) { _ in
+            let header = await MainActor.run { DiagnosticsReport.header() }
+            return SentTransferredFile(try Diagnostics.exportFile(header: header))
+        }
     }
 }

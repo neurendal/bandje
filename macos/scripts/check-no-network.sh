@@ -5,6 +5,8 @@
 set -u
 
 cd "$(dirname "$0")/.."
+# --direct: the private notarized build's own check (scripts/check-no-network-direct.sh).
+if [ "${1:-}" = "--direct" ]; then exec ./scripts/check-no-network-direct.sh; fi
 APP="build/Bandje.app"
 BIN="$APP/Contents/MacOS/Bandje"
 ALLOWED_DEP="desert-ant-core"

@@ -842,7 +842,12 @@ final class Transcriptions {
         guard !Task.isCancelled else { return }
         // Checked again now that the jobs before it are done: they may have used the last free
         // transcription. Not an error: the recording's screen shows "used up" (`FreeLine`).
-        guard purchases.mayTranscribe(key) else { return }
+        guard purchases.mayTranscribe(key) else {
+            Diagnostics.log("transcription: not started, free transcriptions used")
+            return
+        }
+        Diagnostics.log("transcription: started, speakers \(speakers)")
+        let started = Date()
         do {
             // Audio from another device may still be in iCloud: download it first (only now, not
             // when it appeared in the library).
@@ -860,6 +865,7 @@ final class Transcriptions {
             let json = folder.appending(path: "\(folder.lastPathComponent).json")
             try await Task.detached { try TranscriptWriter.write(transcript, json: json) }.value
             success = true
+            Diagnostics.log("transcription: done in \(Int(Date().timeIntervalSince(started))) s")
             written[folder, default: 0] += 1
             // A recording counts once, when its first transcription finished (specs/purchase.md).
             purchases.noteTranscribed(key)
@@ -868,9 +874,13 @@ final class Transcriptions {
             // Nothing was written: the files are only written at the very end.
             if expired.remove(folder) != nil {
                 errors[folder] = Self.stoppedInBackground
+                Diagnostics.log("transcription: stopped by iOS in the background")
+            } else {
+                Diagnostics.log("transcription: cancelled")
             }
         } catch {
             errors[folder] = error.localizedDescription
+            Diagnostics.log("transcription: failed, \(Diagnostics.code(error))")
         }
         await Library.shared.refresh(except: Recorder.shared.folder)
     }

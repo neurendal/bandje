@@ -46,9 +46,11 @@ public enum PurchaseRules {
     /// `CFBundleShortVersionString` (`1.1.0`). `AppTransaction.originalAppVersion` is the one or the other.
     public static let firstFreeBuild: Double = 20261112
     public static let firstFreeVersion = [1, 1, 0]
-    /// The day the app's price went to free: bought before it is an existing customer, whatever
-    /// `originalAppVersion` says. Nil until the owner sets it (the release day, specs/purchase.md).
-    public static let freeSince: Date? = nil
+    /// The moment the app's price went to free: bought before it is an existing customer, whatever
+    /// `originalAppVersion` says. The price stayed on until 2026-11-24 while 1.1.0 and 1.1.1 were
+    /// live, so this also covers whoever paid for a freemium version (universal purchase: one
+    /// `originalPurchaseDate` on iPhone and Mac). Owner: 2026-11-24 03:00 Amsterdam (02:00 UTC).
+    public static let freeSince: Date? = Date(timeIntervalSince1970: 1_795_485_600)
 
     /// Bought Band·je before it was free: `originalAppVersion` older than the free version, or
     /// bought before `freeSince` (the day the price went to free; nil until it is set).
@@ -231,6 +233,12 @@ public final class MemoryUsageStorage: FreeUsageStorage, @unchecked Sendable {
     public func save(_ usage: FreeUsage) { lock.withLock { self.usage = usage } }
 }
 
+/// Where a build that is not on the App Store gets its purchase state (the notarized Mac build:
+/// a license). `Purchases` asks it instead of StoreKit.
+public protocol EntitlementSource: Sendable {
+    func current() async -> (unlimited: Bool, dictation: Bool)
+}
+
 /// The app's purchases: products, what is unlocked, the free usage. One per app (`shared`).
 @MainActor @Observable
 public final class Purchases {
@@ -258,6 +266,9 @@ public final class Purchases {
     /// Bought before the free version. Nil: not known yet (or could not be read): then treated as
     /// yes, so a paying customer never sees a paywall by mistake (specs/purchase.md).
     public private(set) var existingCustomer: Bool?
+    /// Unlimited from outside the App Store (iOS license). Set by the app; StoreKit stays the
+    /// source. An override still wins over it.
+    public var licenseUnlimited = false
     public private(set) var usage: FreeUsage
     /// A purchase waits for approval (Ask to Buy) or for the bank.
     public var pending: Bool { !pendingPurchases.isEmpty }
@@ -274,6 +285,8 @@ public final class Purchases {
     public private(set) var override: Override?
 
     private let storage: FreeUsageStorage
+    /// Set by `start(source:)`: replaces StoreKit. Never together with an override.
+    private var source: (any EntitlementSource)?
     private var updates: Task<Void, Never>?
     private var started = false
     /// The latest `refreshEntitlements()`; an older run that finishes later is dropped.
@@ -291,7 +304,7 @@ public final class Purchases {
         switch override {
         case .unlimited, .existing: return true
         case .free, .used, .dictation: return false
-        case nil: return ownsUnlimited || existingCustomer != false
+        case nil: return ownsUnlimited || existingCustomer != false || licenseUnlimited
         }
     }
 
@@ -335,7 +348,7 @@ public final class Purchases {
         switch override {
         case .unlimited, .existing: return true
         case .free, .used, .dictation: return false
-        case nil: return ownsUnlimited || existingCustomer == true
+        case nil: return ownsUnlimited || existingCustomer == true || licenseUnlimited
         }
     }
 
@@ -379,9 +392,12 @@ public final class Purchases {
 
     /// At launch: listen for transactions (other devices, Ask to Buy, refunds), then look up what
     /// is owned, the products and whether this is an existing customer.
-    public func start(override: Override? = nil) {
+    /// With a `source` (not on the App Store) there is no StoreKit at all and nobody is an
+    /// existing customer; an `override` still wins over it.
+    public func start(override: Override? = nil, source: (any EntitlementSource)? = nil) {
         let previous = self.override
         self.override = override
+        self.source = override == nil ? source : nil
         if override == .free {
             usage = FreeUsage()
         } else if override == nil, previous != nil {
@@ -390,6 +406,11 @@ public final class Purchases {
         }
         guard !started else { return }
         started = true
+        if self.source != nil {
+            existingCustomer = false
+            Task { await refresh() }
+            return
+        }
         updates = Task { [weak self] in
             for await result in Transaction.updates {
                 if case .verified(let t) = result { await t.finish() }
@@ -403,6 +424,7 @@ public final class Purchases {
     public func refresh() async {
         forgetStalePending()
         await refreshEntitlements()
+        if source != nil { return }
         // With an override (DEBUG builds, tests) AppTransaction is not asked: on a simulator it
         // can bring up the Apple Account sign-in and hang a test run.
         if override == nil { await checkExistingCustomer() }
@@ -418,6 +440,11 @@ public final class Purchases {
 
     public func refreshEntitlements() async {
         let generation = beginEntitlements()
+        if let source {
+            let owned = await source.current()
+            applyEntitlements(unlimited: owned.unlimited, dictation: owned.dictation, generation: generation)
+            return
+        }
         var unlimited = false, dictation = false
         for await result in Transaction.currentEntitlements {
             guard case .verified(let t) = result, t.revocationDate == nil else { continue }

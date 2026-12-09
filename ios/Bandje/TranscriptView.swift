@@ -60,6 +60,20 @@ struct TranscriptBody: View {
         return head + "\n" + turn.sentences.map(\.text).joined(separator: " ")
     }
 
+    /// The sentences around the markers as plain text (specs/markers.md 10): all markers, or only
+    /// the one at `time`.
+    nonisolated static func passagesText(_ markers: Markers, in turns: [TranscriptTurn], transcript: Transcript,
+                                         only time: Double? = nil) -> String {
+        let parts = turns.flatMap { turn in
+            turn.sentences.map { TranscriptPart(start: $0.start, end: $0.end,
+                                                speaker: turn.speaker.isEmpty ? "" : transcript.name(of: turn.speaker),
+                                                text: $0.text) }
+        }
+        let chosen = time.map { Markers(times: [$0], notes: markers.notes) } ?? markers
+        let heading = time == nil ? String(localized: "\(transcript.title): marked passages") : transcript.title
+        return chosen.passagesText(chosen.passages(in: parts), heading: heading, clock: TranscriptWriter.shortClock)
+    }
+
     /// Per turn: the markers per sentence index, and all markers of the turn in order.
     nonisolated static func markerPlaces(_ markers: Markers, in turns: [TranscriptTurn]) -> [Int: (sentences: [Int: [Double]], all: [Double])] {
         let flat = turns.flatMap { turn in turn.sentences.indices.map { (turn: turn.id, sentence: $0, start: turn.sentences[$0].start) } }
@@ -103,10 +117,18 @@ struct TranscriptBody: View {
                                     if let onCopyTranscript {
                                         Button("Copy All", systemImage: "doc.on.doc", action: onCopyTranscript)
                                     }
+                                    if !markers.isEmpty {
+                                        Button("Copy Marked Passages", systemImage: "flag") {
+                                            UIPasteboard.general.string = Self.passagesText(markers, in: turns, transcript: transcript)
+                                        }
+                                    }
                                 }
                             ForEach(places[turn.id]?.all ?? [], id: \.self) { time in
                                 MarkerRow(time: time, note: markers.note(at: time), onSeek: { onSeek(time) },
-                                          onEdit: { onEditNote(time) }, onRemove: { onRemoveMarker(time) })
+                                          onEdit: { onEditNote(time) }, onRemove: { onRemoveMarker(time) },
+                                          onCopy: {
+                                              UIPasteboard.general.string = Self.passagesText(markers, in: turns, transcript: transcript, only: time)
+                                          })
                             }
                         }
                         .id(turn.id)
@@ -730,6 +752,8 @@ struct MarkerRow: View {
     let onSeek: () -> Void
     let onEdit: () -> Void
     let onRemove: () -> Void
+    /// Copies the sentences around this marker (specs/markers.md 10).
+    var onCopy: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -751,6 +775,7 @@ struct MarkerRow: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button("Note…", systemImage: "square.and.pencil", action: onEdit)
+            if let onCopy { Button("Copy Passage", systemImage: "doc.on.doc", action: onCopy) }
             Button("Remove marker", systemImage: "trash", role: .destructive, action: onRemove)
         }
     }

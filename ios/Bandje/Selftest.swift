@@ -135,7 +135,10 @@ enum Selftest {
         if let path = options.fakeMic, let seconds = options.record {
             await record(path: path, seconds: seconds, options: options, recorder: recorder, library: library)
         } else if let path = options.importPath {
-            return await importFile(path: path, library: library)
+            // Several files, separated by "|" (the multi-select UI test): each in turn, the last opens.
+            var last: Recording?
+            for one in path.split(separator: "|") { last = await importFile(path: String(one), library: library) }
+            return last
         } else if let path = options.inbox {
             await inbox(path: path, library: library)
         } else if let target = options.summarize {

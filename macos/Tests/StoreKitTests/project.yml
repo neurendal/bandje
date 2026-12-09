@@ -1,0 +1,60 @@
+# StoreKit tests of the App Store build's ProStatusExporter (pro.jws, pro.revoked) against the local
+# StoreKit configuration mas/Bandje.storekit, with StoreKitTest's SKTestSession (buy, refund) in a
+# hosted test bundle: StoreKit testing needs an app process. Never the App Store, never the App
+# Group: the exporter writes into a temporary folder. Generated next to this file by
+#   scripts/dev/storekit-tests.sh
+# (BandjeStoreKitTests.xcodeproj, never committed; built in build/storekit-tests/). Not part of the
+# App Store project (mas/project.yml).
+name: BandjeStoreKitTests
+options:
+  deploymentTarget:
+    macOS: "15.2"
+packages:
+  BandjeKit:
+    path: ../../../bandje-core
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    ARCHS: arm64
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    ENABLE_HARDENED_RUNTIME: NO
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APPSTORE"
+targets:
+  StoreKitHost:
+    type: application
+    platform: macOS
+    sources:
+      - path: Host
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: je.bandje.selftest.storekithost
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSUIElement: YES
+  StoreKitTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: ProStatusStoreKitTests.swift
+      - path: ../../Sources/Bandje/ProStatusExporter.swift
+    dependencies:
+      - target: StoreKitHost
+      - package: BandjeKit
+        product: BandjeKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: je.bandje.selftest.storekittests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/StoreKitHost.app/Contents/MacOS/StoreKitHost"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  StoreKitTests:
+    build:
+      targets:
+        StoreKitHost: all
+        StoreKitTests: [test]
+    test:
+      targets:
+        - StoreKitTests

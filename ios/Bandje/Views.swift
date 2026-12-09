@@ -3,6 +3,7 @@ import AVFoundation
 import BandjeKit
 import LinkPresentation
 import MapKit
+import PhotosUI
 import StoreKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -19,46 +20,88 @@ struct LibraryView: View {
     /// The open recording: pushed on an iPhone, the right-hand column on an iPad.
     @State private var selection: Recording?
     @State private var showImporter = false
+    @State private var showPhotos = false
+    @State private var photoItems: [PhotosPickerItem] = []
     @State private var showAbout = false
     @State private var showConsent = false
     @State private var showOnboarding = false
+    /// A sheet of this screen is up (the update notice waits for it).
+    private var anySheet: Bool { showRecorder || showImporter || showPhotos || showAbout || showConsent || showOnboarding }
     @State private var query = ""
     /// Open and standing (a portrait wide screen): the sidebar steps aside once a recording opens;
     /// lying down the list and the recording stay side by side, the fold between them.
     @State private var columns = NavigationSplitViewVisibility.automatic
     @State private var portrait = true
+    /// Library folders (../specs/folders.md): the pushed levels of the list (the list of folders,
+    /// a folder), and whether folders show at its top.
+    @State private var levelPath: [ListLevel] = []
+    /// Pages whose list is scrolled past its name: the name shows small in the bar.
+    @State private var scrolledPast: Set<ListLevel> = []
+    /// Select (folders.md 10.6): the list shows circles; `picked` is what is ticked.
+    @State private var selecting = false
+    @State private var picked: Set<Recording> = []
+    @AppStorage("showFoldersInList") private var showFolders = true
+    @State private var folderUI = FolderUI()
+    /// 1.2.0: once, with sync on, "update Band·je on your Mac too" (../specs/folders.md 1).
+    @State private var updateNotice = false
 
-    private func row(_ recording: Recording) -> some View {
-        // A list beside the recording (iPad, an unfolded iPhone Duo): the open one is selected in navy.
-        let selected = sizeClass == .regular && selection?.folder == recording.folder
-        return NavigationLink(value: recording) {
-            RecordingRow(recording: recording,
-                         snippet: library.snippet(for: recording, query: query) ?? library.previews[recording.folder],
-                         selected: selected, isNew: library.isNew(recording))
-                .environment(\.colorScheme, selected ? .dark : colorScheme)
-        }
-        // The open recording on an iPad: band.je navy, inset with round corners (as on the Mac).
-        .listRowBackground(selected ? RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.selection).padding(.horizontal, 8) : nil)
-        .swipeActions(edge: .trailing) {
-            Button {
-                deleting = recording
-            } label: {
-                Label("Delete", systemImage: "trash")
-            }
-            .tint(.red)
-        }
-        .deleteConfirmation(for: recording, deleting: $deleting)
-        .contextMenu {
-            Button("Rename", systemImage: "pencil") { renaming = recording }
-            AudioShareLink(recording: recording) { Label("Share", systemImage: "square.and.arrow.up") }
-            Button("Delete", systemImage: "trash", role: .destructive) { deleting = recording }
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// Something is pushed over the top of the list: a folder level, or (iPhone) a recording.
+    private var topIsCovered: Bool { !levelPath.isEmpty || (sizeClass == .compact && selection != nil) }
+
+    /// The level on screen: the last one pushed, or the top.
+    private var level: ListLevel { levelPath.last ?? .top }
+
+    private func open(_ next: ListLevel) { levelPath.append(next) }
+
+    /// Select is offered where recordings are listed, not while searching.
+    private func canSelect(_ level: ListLevel) -> Bool {
+        guard level != .folders, !searching else { return false }
+        return level == .top ? library.recordings.contains { $0.folderName == nil } : !library.recordings(inFolder: level.folderName).isEmpty
+    }
+
+    private func endSelecting() {
+        selecting = false
+        picked = []
+    }
+
+    /// A folder page's name, large, as the first row of its list: it scrolls and slides with the
+    /// page. The top has the wordmark in the bar instead.
+    @ViewBuilder private func pageHeader(_ level: ListLevel) -> some View {
+        if level != .top {
+            Text(verbatim: title(of: level))
+                .font(.system(size: 28, weight: .bold))
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 6, trailing: 16))
+                .selectionDisabled()
         }
     }
 
-    var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            Group {
-                if library.recordings.isEmpty {
+    private func title(of level: ListLevel) -> String {
+        switch level {
+        case .top: "Band·je"
+        case .folders: String(localized: "Folders")
+        case .folder(let name): name
+        }
+    }
+
+    /// One level of the list: the top (the wordmark), the list of folders, or one folder.
+    @ViewBuilder private func listPage(_ level: ListLevel) -> some View {
+        Group {
+                if library.recordings.isEmpty && library.folders.isEmpty && CloudSync.shared.recordingsMissing {
+                    // Where the list would be: the recordings are in iCloud, not gone.
+                    ContentUnavailableView {
+                        Label("Your recordings are in iCloud", systemImage: "exclamationmark.icloud")
+                    } description: {
+                        Text(ICloudUnreachableBanner.explanation)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("iCloudUnreachable")
+                } else if library.recordings.isEmpty && library.folders.isEmpty {
                     ContentUnavailableView {
                         VStack(spacing: 20) {
                             CassetteView(state: CassetteState(), blankSticker: true)
@@ -84,49 +127,261 @@ struct LibraryView: View {
                             .padding(.bottom, 4)
                             .accessibilityHidden(true)
                     }
-                } else {
-                    let results = library.search(query)
-                    List(selection: $selection) {
-                        ForEach(Library.days(results), id: \.title) { day in
-                            Section(day.title) {
-                                ForEach(day.recordings) { row($0) }
+            } else {
+                let results = library.search(query, inFolder: level.folderName)
+                // The top without a search: only the recordings that are in no folder.
+                let shown = level == .top && !searching ? results.filter { $0.folderName == nil } : results
+                let showFolderRows = !searching && !library.folders.isEmpty && (level == .folders || (level == .top && showFolders))
+                Group {
+                    if selecting {
+                        // Select (folders.md 10.6): the recordings only, with the system's circles.
+                        List(selection: $picked) {
+                            pageHeader(level)
+                            ForEach(Library.days(shown), id: \.title) { day in
+                                Section(day.title) {
+                                    ForEach(day.recordings) { row($0, showFolder: searching && level.folderName == nil) }
+                                }
+                            }
+                        }
+                        .environment(\.editMode, .constant(.active))
+                    } else {
+                        List(selection: $selection) {
+                            pageHeader(level)
+                            if showFolderRows {
+                                Section { folderRows() }
+                            }
+                            if level != .folders || searching {
+                                ForEach(Library.days(shown), id: \.title) { day in
+                                    Section(day.title) {
+                                        ForEach(day.recordings) { row($0, showFolder: searching && level.folderName == nil) }
+                                    }
+                                }
                             }
                         }
                     }
-                    // iPad: the sidebar's rounded, inset selection; iPhone: the plain list.
-                    .modifier(LibraryListStyle())
-                    .overlay {
-                        if results.isEmpty { ContentUnavailableView.search(text: query) }
+                }
+                // iPad: the sidebar's rounded, inset selection; iPhone: the plain list.
+                .modifier(LibraryListStyle())
+                .overlay {
+                    if searching && results.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                    } else if !searching, level.folderName != nil, shown.isEmpty {
+                        ContentUnavailableView("No recordings in this folder", systemImage: "folder",
+                                               description: Text("Use Move to Folder on a recording."))
                     }
                 }
             }
-            .navigationTitle(Text(verbatim: "Band·je"))
-            .navigationBarTitleDisplayMode(.large)
-            .navigationSplitViewColumnWidth(min: 320, ideal: 380)
-            .toolbar {
-                // band.je's wordmark as the large title: it lines up with the list, clear of the corner.
+        }
+        // Syncing is on but iCloud is not there: without this the list looks empty or incomplete,
+        // and that reads as "everything is gone" (icloud-sync.md, "iCloud niet bereikbaar").
+        .safeAreaInset(edge: .top) {
+            if CloudSync.shared.recordingsMissing, !(library.recordings.isEmpty && library.folders.isEmpty) {
+                ICloudUnreachableBanner()
+            }
+        }
+        .navigationTitle(Text(verbatim: title(of: level)))
+        // The top: the wordmark as the large title. A folder page: its name at the top of its own
+        // list (`pageHeader`), so it slides in and out with the page; a large title stayed in place
+        // and cross-faded over the wordmark on the way back (owner, 8 Dec). Scrolled past, the name
+        // shows small in the bar, as in Notes.
+        .navigationBarTitleDisplayMode(level == .top ? .large : .inline)
+        .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y + $0.contentInsets.top > 40 }) { _, past in
+            if past { scrolledPast.insert(level) } else { scrolledPast.remove(level) }
+        }
+        .toolbar {
+            // band.je's wordmark as the large title: it lines up with the list, clear of the corner.
+            // In a folder its name, a little smaller than the system's large title so it is not
+            // larger than the wordmark (folders.md 10.2).
+            if level != .top {
+                ToolbarItem(placement: .principal) {
+                    Text(verbatim: title(of: level))
+                        .font(.headline)
+                        .lineLimit(1)
+                        .opacity(scrolledPast.contains(level) ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.15), value: scrolledPast.contains(level))
+                        .accessibilityHidden(!scrolledPast.contains(level))
+                }
+            }
+            if level == .top {
                 ToolbarItem(placement: .largeTitle) {
+                    // Fades out while another page slides over it and back in when it returns:
+                    // otherwise the new page's title runs through the wordmark (owner, 8 Dec).
                     BrandMark(size: 34)
+                        .opacity(topIsCovered ? 0 : 1)
+                        .animation(.easeInOut(duration: 0.2), value: topIsCovered)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Settings", systemImage: "gearshape") { showAbout = true }
-                        .accessibilityIdentifier("aboutButton")
-                    if library.importing > 0 {
-                        ProgressView().accessibilityLabel(Text("Importing"))
-                    } else {
-                        Button("Import", systemImage: "plus") { showImporter = true }
+            }
+            if selecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { endSelecting() }
+                        .accessibilityIdentifier("selectDone")
+                }
+            } else {
+                // Select starts from a recording's long-press menu (owner, 8 Dec: no button up here).
+                if level == .top {
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("Settings", systemImage: "gearshape") { showAbout = true }
+                            .accessibilityIdentifier("aboutButton")
+                        // Folders hidden from the list: they are one tap away here.
+                        if !showFolders, !library.folders.isEmpty, level == .top {
+                            Button("Folders", systemImage: "folder") { open(.folders) }
+                                .accessibilityIdentifier("foldersButton")
+                        }
+                        if library.importing > 0 {
+                            ProgressView().accessibilityLabel(Text("Importing"))
+                        } else {
+                            Menu("Import", systemImage: "plus") {
+                                Button(library.folders.isEmpty ? "Create Folder…" : "New Folder…", systemImage: "folder.badge.plus") {
+                                    folderUI.newFolder()
+                                }
+                                .accessibilityIdentifier("newFolder")
+                                Divider()
+                                Button("Import from Files", systemImage: "folder") { showImporter = true }
+                                    .accessibilityIdentifier("importFromFiles")
+                                Button("Import Video from Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
+                                    .accessibilityIdentifier("importFromPhotos")
+                            }
                             .accessibilityIdentifier("importButton")
+                        }
                     }
                 }
             }
-            .modifier(LibrarySearch(query: $query))
+        }
+        .modifier(LibrarySearch(query: $query))
+        // On every level: a pushed folder keeps the record button (folders.md 10.4).
+        .safeAreaBar(edge: .bottom) {
+            if selecting {
+                // Select: move or delete what is ticked (folders.md 10.6).
+                let chosen = Array(Library.repick(picked, in: library.recordings)).sorted { $0.date > $1.date }
+                // One still being transcribed or summarized can't move (as on the Mac).
+                let busy = chosen.contains { library.isBusy($0.folder) }
+                HStack {
+                    MoveToFolderMenu(recordings: chosen)
+                        .buttonStyle(.glass)
+                        .disabled(busy)
+                    Spacer()
+                    Button("Delete", systemImage: "trash", role: .destructive) { folderUI.deletingMany = chosen }
+                        .buttonStyle(.glass)
+                        .tint(.red)
+                        .accessibilityIdentifier("deleteSelected")
+                }
+                .disabled(chosen.isEmpty)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+            } else {
+                RecordButton(isRecording: recorder.isActive) {
+                    if recorder.isActive {
+                        showRecorder = true
+                    } else if !RecordingCommands.consentShown {
+                        showConsent = true
+                    } else {
+                        Task { await startRecording() }
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+        }
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
+    }
+
+    private func folderRows() -> some View {
+        ForEach(library.folders) { folder in
+            Button { open(.folder(folder.name)) } label: {
+                FolderRow(folder: folder, count: library.recordings(inFolder: folder.name).count)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button("Name and Colour…", systemImage: "pencil") { folderUI.editing = folder }
+                Button("Export…", systemImage: "square.and.arrow.up") { folderUI.exporting = folder }
+                    .disabled(library.recordings(inFolder: folder.name).isEmpty)
+                Button("Delete…", systemImage: "trash", role: .destructive) { folderUI.deleting = folder }
+            }
+        }
+    }
+
+    private func row(_ recording: Recording, showFolder: Bool = false) -> some View {
+        // A list beside the recording (iPad, an unfolded iPhone Duo): the open one is selected in navy.
+        let selected = sizeClass == .regular && selection?.folder == recording.folder
+        return NavigationLink(value: recording) {
+            RecordingRow(recording: recording,
+                         snippet: library.snippet(for: recording, query: query) ?? library.previews[recording.folder],
+                         selected: selected, isNew: library.isNew(recording),
+                         folderName: showFolder ? recording.folderName : nil)
+                .environment(\.colorScheme, selected ? .dark : colorScheme)
+        }
+        // The open recording on an iPad: band.je navy, inset with round corners (as on the Mac).
+        .listRowBackground(selected ? RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.selection).padding(.horizontal, 8) : nil)
+        .swipeActions(edge: .trailing) {
+            Button {
+                deleting = recording
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            .tint(.red)
+        }
+        .deleteConfirmation(for: recording, deleting: $deleting)
+        .contextMenu {
+            // As in Messages and WhatsApp: Select ticks this one and shows Move and Delete below.
+            if canSelect(level) {
+                Button("Select", systemImage: "checkmark.circle") {
+                    selecting = true
+                    // Ticked once the list is in Select: set together, the split view takes the
+                    // first pick for an open recording and pushes the detail.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(50))
+                        picked = [recording]
+                    }
+                }
+                .accessibilityIdentifier("selectFromMenu")
+            }
+            Button("Rename", systemImage: "pencil") { renaming = recording }
+            MoveToFolderMenu(recording: recording)
+            AudioShareLink(recording: recording) { Label("Share", systemImage: "square.and.arrow.up") }
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = recording }
+        }
+    }
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $columns) {
+            // A folder is a pushed page: it slides in, the edge swipe and the back button go back
+            // (folders.md 10.2). The record button and the sheets hang on the stack, so they stay.
+            NavigationStack(path: $levelPath) {
+                listPage(.top)
+                    .navigationDestination(for: ListLevel.self) { listPage($0) }
+            }
+            .navigationSplitViewColumnWidth(min: 320, ideal: 380)
+            // Another level, or the selection was moved or deleted: out of Select.
+            .onChange(of: levelPath) { endSelecting() }
+            .onChange(of: folderUI.manyDone) { endSelecting() }
+            // A search would hide ticked rows that Delete would still take: Select ends.
+            .onChange(of: query) { if selecting { endSelecting() } }
+            // A ticked recording that changes (its transcript came in) stays ticked.
+            .onChange(of: library.recordings) { _, now in if selecting { picked = Library.repick(picked, in: now) } }
+            .onChange(of: library.folders) { _, folders in
+                // The open folder was renamed or deleted (here or on another device): back to the top.
+                let names = Set(folders.map { $0.name.lowercased() })
+                if levelPath.contains(where: { $0.folderName.map { !names.contains($0.lowercased()) } ?? false }) {
+                    levelPath = []
+                }
+            }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio, .movie],
                           allowsMultipleSelection: true) { result in
                 guard case .success(let urls) = result else { return }
                 Task {
                     let imported = await library.importFiles(urls)
                     if urls.count == 1, let recording = imported.first { selection = recording }
+                }
+            }
+            .photosPicker(isPresented: $showPhotos, selection: $photoItems, matching: .videos,
+                          preferredItemEncoding: .current)
+            .onChange(of: photoItems) { _, items in
+                guard !items.isEmpty else { return }
+                photoItems = []
+                Task {
+                    let imported = await library.importFromPhotos(items)
+                    if items.count == 1, let recording = imported.first { selection = recording }
                 }
             }
             .onOpenURL { url in
@@ -141,19 +396,6 @@ struct LibraryView: View {
                 Text(library.importErrors.joined(separator: "\n"))
             }
             .recordingActions(renaming: $renaming)
-            .safeAreaBar(edge: .bottom) {
-                RecordButton(isRecording: recorder.isActive) {
-                    if recorder.isActive {
-                        showRecorder = true
-                    } else if !RecordingCommands.consentShown {
-                        showConsent = true
-                    } else {
-                        Task { await startRecording() }
-                    }
-                }
-                .padding(.bottom, 8)
-            }
-            .scrollEdgeEffectStyle(.soft, for: .bottom)
             // iPhone: a sheet. Wide (iPad, an open Duo): the whole screen, so the cassette and the time
             // sit above the fold and the buttons below it (a sheet there is a narrow card).
             .sheet(isPresented: Binding(get: { showRecorder && sizeClass != .regular }, set: { showRecorder = $0 })) {
@@ -207,6 +449,25 @@ struct LibraryView: View {
                 ContentUnavailableView("Choose a recording", systemImage: "recordingtape",
                                        description: Text("Or record something new."))
             }
+        }
+        .modifier(FolderActionsHost(ui: folderUI))
+        .environment(folderUI)
+        // Only with nothing else on screen (an alert under a sheet may never show), and marked
+        // shown when it is closed: missed now, it comes at the next chance.
+        .onChange(of: CloudSync.shared.isOn && !library.recordings.isEmpty && !anySheet, initial: true) { _, ready in
+            guard ready, UpdateNotice.shouldShow(syncOn: true, hasRecordings: true, defaults: .standard) else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !anySheet,
+                      UpdateNotice.shouldShow(syncOn: CloudSync.shared.isOn, hasRecordings: !library.recordings.isEmpty, defaults: .standard)
+                else { return }
+                updateNotice = true
+            }
+        }
+        .alert("Also using Band·je on your Mac?", isPresented: $updateNotice) {
+            Button("OK") { UpdateNotice.markShown(.standard) }
+        } message: {
+            Text("Update it to 1.2 there too, so you can use the new features everywhere, like folders.")
         }
         .onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: { tall in
             portrait = tall
@@ -266,7 +527,10 @@ struct LibraryView: View {
 
     private func startRecording() async {
         do {
-            try await RecordingCommands.start()
+            // With a folder open, the new recording goes into it (folders.md 10.4).
+            let folder = level.folderName
+            let color = folder.flatMap { name in library.folders.first { $0.name.lowercased() == name.lowercased() }?.color } ?? .none
+            try await RecordingCommands.start(folder: folder, color: color)
             showRecorder = true
         } catch {
             startError = error.localizedDescription
@@ -283,6 +547,8 @@ struct RecordingRow: View {
     var selected = false
     /// Not opened yet: a dot before it, as in a mailbox.
     var isNew = false
+    /// The folder it is in, shown in search results at the top of the list.
+    var folderName: String? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -313,6 +579,11 @@ struct RecordingRow: View {
             Text(recording.title)
                 .font(.headline)
                 .foregroundStyle(selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
+            if let folderName {
+                Label(folderName, systemImage: "folder")
+                    .font(.caption)
+                    .foregroundStyle(selected ? AnyShapeStyle(Color.white.opacity(0.75)) : AnyShapeStyle(.secondary))
+            }
             // One text, so it wraps as a sentence at large text sizes; the status gets its own
             // line there.
             // The day is the section header; the row has the time.
@@ -386,6 +657,36 @@ extension Color {
 /// Wide (iPad, an unfolded iPhone Duo): the sidebar style, an inset selection with round corners like
 /// the panel; narrow (iPhone, a folded Duo): plain. By size class, not by device, so a foldable follows
 /// its screen.
+/// Above a list that still shows this iPhone's recordings while those in iCloud are missing
+/// (`CloudSync.recordingsMissing`). An empty list says it in the middle instead.
+private struct ICloudUnreachableBanner: View {
+    static var explanation: String {
+        String(localized: "iCloud is not available. In Settings, check that you are signed in to iCloud and that iCloud Drive is on for Band·je. Nothing has been deleted.")
+    }
+    @State private var expanded = false
+
+    var body: some View {
+        Button { withAnimation { expanded.toggle() } } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Recordings in iCloud are not showing", systemImage: "exclamationmark.icloud")
+                    .font(.footnote.weight(.medium))
+                if expanded {
+                    Text(Self.explanation)
+                        .font(.footnote)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(.plain)
+        .background(.bar)
+        .accessibilityIdentifier("iCloudUnreachableBanner")
+    }
+}
+
 private struct LibraryListStyle: ViewModifier {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -456,7 +757,11 @@ private struct DeleteConfirmation: ViewModifier {
                     }
                 }
             } message: {
-                Text("The recording and its transcript will be removed from this \(Device.name).")
+                if Storage.isInCloud(recording.folder) {
+                    Text("The recording and its transcript will be deleted from iCloud and from all your devices.")
+                } else {
+                    Text("The recording and its transcript will be removed from this \(Device.name).")
+                }
             }
             .alert("Something went wrong", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") {}
@@ -1212,6 +1517,7 @@ struct RecordingView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Button("Rename", systemImage: "pencil") { renaming = recording }
+                MoveToFolderMenu(recording: live)
                 if let transcript, !transcript.speakerLabels.isEmpty {
                     Button("Name speakers", systemImage: "person.2") { naming = true }
                 }
@@ -1932,7 +2238,7 @@ struct SharedPDF: Transferable {
     }
 
     nonisolated static func pdf(_ t: Transcript, summaries: [Summaries.Part] = [], turns includeTurns: Bool = true,
-                                wordmark: UIImage? = nil, cassette: UIImage? = nil) -> Data {
+                                wordmark: UIImage? = nil, cassette: UIImage? = nil, note: String? = nil) -> Data {
         let text = NSMutableAttributedString()
         func add(_ string: String, _ font: UIFont, _ color: UIColor = .black, after: CGFloat = 0) {
             let style = NSMutableParagraphStyle()
@@ -1983,6 +2289,8 @@ struct SharedPDF: Transferable {
             }
             if blocks.isEmpty { add("", .systemFont(ofSize: 11.5), after: 14) }
         }
+        // A line in place of the transcript (a folder export's recording without one).
+        if let note { add(note, .italicSystemFont(ofSize: 11), grey, after: 8) }
         let turns = includeTurns ? TranscriptWriter.joinConsecutive(t.segments) : []
         if includeTurns, !summaries.isEmpty { add(String(localized: "Transcript"), .systemFont(ofSize: 15, weight: .bold), after: 8) }
         if includeTurns, turns.isEmpty { add(String(localized: "No speech recognised."), .italicSystemFont(ofSize: 11), grey) }

@@ -10,7 +10,8 @@ struct TranscriberError: LocalizedError {
 }
 
 /// Runs Voz on a recording. Models are loaded only from the local model folder
-/// (`Voz(modelDirectory:)` has no download path); the app never fetches anything.
+/// (`Voz(modelDirectory:)` has no download path). The App Store build never fetches anything; the
+/// notarized build downloads them once into `downloadedModelsDirectory` (`ModelDownloader`, BandjeDirect).
 actor Transcriber {
     static let shared = Transcriber()
 
@@ -25,7 +26,8 @@ actor Transcriber {
     enum Model: Sendable { case speech, speakers }
 
     /// Whether `model` loaded once with this app build (the iPhone's `prepared.<model>` keys; here
-    /// the build number, since an update on the Mac keeps the app's path).
+    /// the build number, since an update on the Mac keeps the app's path). Per build, so on
+    /// `UserDefaults.standard`, not in the shared settings (`Prefs`).
     private static func isPrepared(_ model: String) -> Bool {
         UserDefaults.standard.string(forKey: "prepared.\(model)") == build
     }
@@ -44,22 +46,30 @@ actor Transcriber {
     /// How long the last Voz load took on this Mac; 20 s the first time (Core ML specializes the
     /// model for the chip then), else 4 s until measured.
     private static func expectedVozLoad(firstTime: Bool) -> Double {
-        let last = UserDefaults.standard.double(forKey: "vozLoadSeconds")
+        let last = Prefs.store.double(forKey: "vozLoadSeconds")
         return firstTime ? 20 : (last > 0 ? last : 4)
     }
 
-    static var missingModels: String { tr("models.missing", "De spraakmodellen ontbreken. Draai eerst scripts/fetch-models.sh; die zet ze in ~/Music/Bandje/.models.") }
+    static var missingModels: String {
+        return tr("models.missing", "De spraakmodellen ontbreken. Draai eerst scripts/fetch-models.sh; die zet ze in ~/Music/Bandje/.models.")
+    }
 
     /// The models that ship inside the app (`Contents/Resources/Models`, the App Store build), else
-    /// `~/Music/Bandje/.models` (filled by scripts/fetch-models.sh, for your own builds).
-    /// Independent of `outputDir`. Bandje never downloads models.
+    /// `downloadedModelsDirectory`. Independent of `outputDir`.
     nonisolated(unsafe) static var modelsDirectory: URL = {
         if let bundled = Bundle.main.resourceURL?.appendingPathComponent("Models", isDirectory: true),
            FileManager.default.fileExists(atPath: bundled.appendingPathComponent("voz/meta.json").path) {
             return bundled
         }
-        return OutputLocation.defaultDirectory.appendingPathComponent(".models", isDirectory: true)
+        return downloadedModelsDirectory
     }()
+    /// `~/Music/Bandje/.models`: filled by scripts/fetch-models.sh for your own builds, and by the
+    /// notarized build's one-time download.
+    static var downloadedModelsDirectory: URL {
+        OutputLocation.defaultDirectory.appendingPathComponent(".models", isDirectory: true)
+    }
+    /// Whether the models come from inside the app (then nothing is downloaded).
+    static var modelsBundled: Bool { modelsDirectory.path != downloadedModelsDirectory.path }
     static var vozDirectory: URL { modelsDirectory.appendingPathComponent("voz", isDirectory: true) }
     static let vozFiles = ["encoder.mlmodelc", "mel.mlmodelc", "decoder.mlmodelc", "meta.json", "vocab.json", "embedding.f16"]
 
@@ -84,7 +94,7 @@ actor Transcriber {
             let loaded = try Voz(modelDirectory: Self.vozDirectory)
             lastLoadSeconds = Date().timeIntervalSince(t0)
             Self.markPrepared("voz")
-            UserDefaults.standard.set(lastLoadSeconds, forKey: "vozLoadSeconds")
+            Prefs.store.set(lastLoadSeconds, forKey: "vozLoadSeconds")
             voz = loaded
             return loaded
         } catch {
@@ -218,8 +228,8 @@ actor Transcriber {
     /// Instellingen › Transcriptie › Sprekers herkennen (on by default, the iPhone's key): off,
     /// own recordings keep Ik / the other side, other files get the text without speakers.
     static var detectSpeakers: Bool {
-        get { UserDefaults.standard.object(forKey: "detectSpeakers") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "detectSpeakers") }
+        get { Prefs.store.object(forKey: "detectSpeakers") as? Bool ?? true }
+        set { Prefs.store.set(newValue, forKey: "detectSpeakers") }
     }
 
     /// Checked before every Who use: `Who(directory:)` downloads into the folder when the model is

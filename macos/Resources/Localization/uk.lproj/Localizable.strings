@@ -114,6 +114,12 @@
 /* BandjeApp.swift | NL: Omzetten mislukt */
 "convert.failed" = "Помилка перетворення";
 
+/* BandjeApp.swift | NL: Diagnose niet bewaard */
+"diagnostics.failed" = "Діагностику не збережено";
+
+/* DiagnosticsLog.swift | NL: Dit rapport bevat alleen wat er in Band·je is gebeurd. Er staan geen gegevens over jou of je opnames in: geen opnametitels, geen transcripten, geen audio. */
+"diagnostics.privacy" = "Цей звіт містить лише те, що відбувалося в Band·je. У ньому немає даних про вас чи ваші записи: жодних назв записів, транскриптів чи аудіо.";
+
 /* BandjeApp.swift | NL: Dicteren mislukt */
 "dictate.failed" = "Помилка диктування";
 
@@ -219,11 +225,125 @@
 /* BandjeApp.swift | NL: Eén bestand met speler, transcript, samenvattingen en de audio. Werkt in elke browser, ook offline. Compact maakt de audio kleiner, zodat het in een mail past. */
 "export.text" = "Один файл із плеєром, розшифруванням, підсумками й аудіо. Працює в будь-якому браузері, також офлайн. «Компактно» зменшує аудіо, щоб воно вмістилося в лист.";
 
+/* FileWriter.swift | NL: Sta Band·je toe deze map te gebruiken. */
+"folder.allowAccess" = "Дозвольте Band·je використовувати цю теку.";
+
+/* MainWindow.swift | NL: Opnames */
+"folder.back" = "Записи";
+
 /* BandjeApp.swift | NL: Even wachten */
 "folder.busy" = "Хвилинку";
 
 /* BandjeApp.swift | NL: Wijzig de map als Band·je niet opneemt, transcribeert of samenvat. */
 "folder.busy.text" = "Змінюйте папку, коли Band·je не записує, не розшифровує й не підсумовує.";
+
+/* Library.swift | NL: Er wordt in deze map opgenomen. Stop de opname eerst. */
+"folder.busyRecording" = "Триває запис у цю папку. Спершу зупиніть запис.";
+
+/* Folders.swift | NL: Blauw */
+"folder.color.blue" = "Синій";
+
+/* Folders.swift | NL: Groen */
+"folder.color.green" = "Зелений";
+
+/* Folders.swift | NL: Grijs */
+"folder.color.grey" = "Сірий";
+
+/* Folders.swift | NL: Geen kleur */
+"folder.color.none" = "Без кольору";
+
+/* Folders.swift | NL: Oranje */
+"folder.color.orange" = "Помаранчевий";
+
+/* Folders.swift | NL: Paars */
+"folder.color.purple" = "Фіолетовий";
+
+/* Folders.swift | NL: Rood */
+"folder.color.red" = "Червоний";
+
+/* Folders.swift | NL: Geel */
+"folder.color.yellow" = "Жовтий";
+
+/* Folders.swift | NL: Maak */
+"folder.create" = "Створити";
+
+/* Folders.swift | NL: Maak map… */
+"folder.createFor" = "Створити папку…";
+
+/* Folders.swift | NL: Ja, zet in prullenmand */
+"folder.delete.confirm" = "Так, у Смітник";
+
+/* Folders.swift | NL: De map is leeg. */
+"folder.delete.empty" = "Папка порожня.";
+
+/* Folders.swift | NL: “%@” en de opnames erin gaan naar de prullenmand, ook op je andere apparaten. */
+"folder.delete.icloud" = "«%@» і записи в ній потраплять у Смітник, зокрема на інших ваших пристроях.";
+
+/* Folders.swift | NL: Er staan nog %@ opnames in. Die gaan allemaal ook naar de prullenmand. */
+"folder.delete.many" = "У ній ще записів: %@. Усі вони теж потраплять у Смітник.";
+
+/* Folders.swift | NL: Zet in prullenmand… */
+"folder.delete.next" = "У Смітник…";
+
+/* Folders.swift | NL: Er staat nog 1 opname in. Die gaat ook naar de prullenmand. */
+"folder.delete.one" = "У ній ще 1 запис. Він теж потрапить у Смітник.";
+
+/* Folders.swift | NL: “%@” en de opnames erin gaan naar de prullenmand. */
+"folder.delete.text" = "«%@» і записи в ній потраплять у Смітник.";
+
+/* Folders.swift | NL: Map “%@” verwijderen? */
+"folder.delete.title" = "Видалити папку «%@»?";
+
+/* Folders.swift | NL: Typ %@ om te bevestigen */
+"folder.delete.type" = "Введіть %@ для підтвердження";
+
+/* Folders.swift | NL: Naam en kleur */
+"folder.edit.title" = "Назва і колір";
+
+/* MainWindow.swift | NL: Geen opnames in deze map */
+"folder.emptyList" = "У цій папці немає записів";
+
+/* FolderExport.swift | NL: Exporteer… */
+"folder.export" = "Експортувати…";
+
+/* FolderExport.swift | NL: Formaat */
+"folder.export.format" = "Формат";
+
+/* FolderExport.swift | NL: Nieuwste eerst */
+"folder.export.newest" = "Спершу новіші";
+
+/* FolderExport.swift | NL: (geen transcript) */
+"folder.export.noTranscript" = "(немає розшифровки)";
+
+/* FolderExport.swift | NL: Oudste eerst */
+"folder.export.oldest" = "Спершу старіші";
+
+/* FolderExport.swift | NL: Volgorde */
+"folder.export.order" = "Порядок";
+
+/* FolderExport.swift | NL: Samenvattingen */
+"folder.export.summaries" = "Підсумки";
+
+/* FolderExport.swift | NL: Tekst */
+"folder.export.text" = "Текст";
+
+/* FolderExport.swift | NL: Exporteer “%@” */
+"folder.export.title" = "Експорт «%@»";
+
+/* FolderExport.swift | NL: Transcripten */
+"folder.export.transcripts" = "Розшифровки";
+
+/* Folders.swift | NL: Startscherm */
+"folder.home" = "Головна";
+
+/* Folders.swift | NL: Verplaats naar map */
+"folder.moveTo" = "Перемістити в папку";
+
+/* BandjeApp.swift | NL: Nieuwe map… */
+"folder.new.menu" = "Нова папка…";
+
+/* Folders.swift | NL: Nieuwe map */
+"folder.new.title" = "Нова папка";
 
 /* BandjeApp.swift | NL: Map niet gekozen */
 "folder.notChosen" = "Папку не вибрано";
@@ -248,6 +368,9 @@
 
 /* BandjeApp.swift | NL: Gebruik toch */
 "folder.synced.use" = "Усе одно використати";
+
+/* BandjeApp.swift | NL: Opnames */
+"folder.top" = "Записи";
 
 /* BandjeApp.swift | NL: Opnamemap niet bereikbaar */
 "folder.unreachable" = "Папка записів недоступна";
@@ -330,6 +453,15 @@
 /* BandjeApp.swift | NL: Niet naar iCloud verplaatst */
 "icloud.publishFailed.title" = "Не переміщено в iCloud";
 
+/* MainWindow.swift | NL: Opnames in iCloud zijn niet te zien */
+"icloud.unreachable.row" = "Записи в iCloud не відображаються";
+
+/* ICloud.swift | NL: iCloud is niet bereikbaar. Controleer in Systeeminstellingen of je bent ingelogd bij iCloud en of iCloud Drive aanstaat voor Band·je. Er is niets verwijderd. */
+"icloud.unreachable.text" = "iCloud недоступний. У Системних параметрах перевірте, що ви ввійшли в iCloud і iCloud Drive увімкнено для Band·je. Нічого не видалено.";
+
+/* MainWindow.swift | NL: Je opnames staan in iCloud */
+"icloud.unreachable.title" = "Ваші записи в iCloud";
+
 /* FileWriter.swift | NL: Band·je kan de audio in %@ niet omzetten. */
 "import.convertFailed" = "Band·je не може перетворити звук у %@.";
 
@@ -351,11 +483,20 @@
 /* RecordingView.swift | NL: Notitie toevoegen… */
 "marker.addNote" = "Додати нотатку…";
 
+/* RecordingView.swift | NL: Kopieer passage */
+"marker.copyPassage" = "Скопіювати фрагмент";
+
+/* RecordingView.swift | NL: Kopieer gemarkeerde passages */
+"marker.copyPassages" = "Скопіювати позначені фрагменти";
+
 /* RecordingView.swift | NL: Notitie… */
 "marker.note" = "Нотатка…";
 
 /* RecordingView.swift | NL: Notitie bij %@ */
 "marker.noteTitle" = "Нотатка на %@";
+
+/* RecordingView.swift | NL: %@: gemarkeerde passages */
+"marker.passages.heading" = "%@: позначені фрагменти";
 
 /* RecordingView.swift | NL: Speel af vanaf deze marker */
 "marker.play" = "Відтворити з цієї позначки";
@@ -420,11 +561,17 @@
 /* BandjeApp.swift | NL: Wijzig */
 "menu.edit" = "Редагування";
 
+/* BandjeApp.swift | NL: Exporteer diagnose… */
+"menu.exportDiagnostics" = "Експортувати діагностику…";
+
 /* BandjeApp.swift | NL: Archief */
 "menu.file" = "Файл";
 
 /* BandjeApp.swift | NL: Zoek… */
 "menu.find" = "Знайти…";
+
+/* BandjeApp.swift | NL: Mappen */
+"menu.folders" = "Папки";
 
 /* BandjeApp.swift | NL: Help */
 "menu.help" = "Help";
@@ -695,6 +842,15 @@
 
 /* Shortcuts.swift | NL: Nieuwe opnames komen hier. Bestaande opnames, templates en spraakmodellen blijven waar ze staan. */
 "settings.folder.hint" = "Нові записи зберігаються тут. Наявні записи, шаблони й мовні моделі залишаються на місці.";
+
+/* Shortcuts.swift | NL: Mappen */
+"settings.folders" = "Папки";
+
+/* Shortcuts.swift | NL: Uit: open mappen via het menu Mappen. */
+"settings.folders.hint" = "Вимкнено: відкривайте папки з меню «Папки».";
+
+/* Shortcuts.swift | NL: Toon mappen in de lijst */
+"settings.folders.toggle" = "Показувати папки у списку";
 
 /* MainWindow.swift | NL: Log in bij iCloud en zet iCloud Drive aan in Systeeminstellingen. */
 "settings.icloud.noAccount" = "Увійдіть в iCloud і ввімкніть iCloud Drive у Системних параметрах.";
@@ -1077,6 +1233,12 @@
 /* TranscriptWriter.swift | NL: %@ is geen transcript van Band·je. */
 "transcript.unreadable" = "%@ не є розшифровкою Band·je.";
 
+/* BandjeApp.swift | NL: Werk het daar ook bij naar 1.2, zodat je de nieuwe functies overal kunt gebruiken, zoals mappen. */
+"update.otherDevices.text" = "Оновіть його і там до версії 1.2, щоб нові функції, як-от папки, працювали всюди.";
+
+/* BandjeApp.swift | NL: Gebruik je Band·je ook op je iPhone of iPad? */
+"update.otherDevices.title" = "Користуєтеся Band·je і на iPhone чи iPad?";
+
 /* Shortcuts.swift | NL: Toegang */
 "welcome.access" = "Доступ";
 
@@ -1206,7 +1368,7 @@
 /* MainWindow.swift | NL: De opname gaat naar de prullenmand, ook op je andere apparaten. */
 "window.delete.icloud" = "Запис потрапить у Смітник, зокрема на інших ваших пристроях.";
 
-/* MainWindow.swift | NL: Zet in prullenmand */
+/* Folders.swift | NL: Zet in prullenmand */
 "window.delete.ok" = "Перемістити у Смітник";
 
 /* MainWindow.swift | NL: De opname met transcript en samenvattingen gaat naar de prullenmand. */
@@ -1214,6 +1376,21 @@
 
 /* MainWindow.swift | NL: %@ verwijderen? */
 "window.delete.title" = "Видалити %@?";
+
+/* Folders.swift | NL: %@ opnames gaan naar de prullenmand. */
+"window.deleteMany.count" = "Записи (%@) потраплять у Смітник.";
+
+/* Folders.swift | NL: De opnames met transcripten en samenvattingen gaan naar de prullenmand, ook op je andere apparaten. */
+"window.deleteMany.icloud" = "Записи разом із транскриптами й підсумками потраплять у Смітник, також на інших пристроях.";
+
+/* MainWindow.swift | NL: Verwijder %@ opnames… */
+"window.deleteMany.menu" = "Видалити записи (%@)…";
+
+/* Folders.swift | NL: De opnames met transcripten en samenvattingen gaan naar de prullenmand. */
+"window.deleteMany.text" = "Записи разом із транскриптами й підсумками потраплять у Смітник.";
+
+/* Folders.swift | NL: %@ opnames in de prullenmand zetten? */
+"window.deleteMany.title" = "Перемістити записи (%@) у Смітник?";
 
 /* RecordingView.swift | NL: Deze opname is verwijderd. */
 "window.deleted" = "Цей запис видалено.";
@@ -1227,7 +1404,7 @@
 /* MainWindow.swift | NL: Neem op met de knop hierboven of met %@. */
 "window.empty.text" = "Записуйте кнопкою вище або поєднанням %@.";
 
-/* MainWindow.swift | NL: Er ging iets mis */
+/* FolderExport.swift | NL: Er ging iets mis */
 "window.error" = "Щось пішло не так";
 
 /* RecordingView.swift | NL: 15 seconden vooruit */
@@ -1266,13 +1443,13 @@
 /* RecordingView.swift | NL: Dubbelklik om de naam en kleur te wijzigen */
 "window.rename.doubleClick" = "Двічі натисніть, щоб змінити назву і колір";
 
-/* RecordingView.swift | NL: Naam */
+/* Folders.swift | NL: Naam */
 "window.rename.field" = "Назва";
 
-/* RecordingView.swift | NL: Naam en kleur… */
+/* MainWindow.swift | NL: Naam en kleur… */
 "window.rename.menu" = "Назва і колір…";
 
-/* RecordingView.swift | NL: Bewaar */
+/* Folders.swift | NL: Bewaar */
 "window.rename.save" = "Зберегти";
 
 /* RecordingView.swift | NL: Naam en kleur */
@@ -1283,6 +1460,9 @@
 
 /* RecordingView.swift | NL: %1$@ van %2$@ */
 "window.search.count" = "%1$@ з %2$@";
+
+/* MainWindow.swift | NL: Zoek in %@ */
+"window.search.folder" = "Пошук у «%@»";
 
 /* RecordingView.swift | NL: Zoek in transcript */
 "window.searchTranscript" = "Шукати в розшифруванні";

@@ -187,9 +187,11 @@ enum TranscriptWriter {
         /// How much quieter (dB) the left channel must be than the right in that span.
         var db: Double
 
-        /// From `defaults write com.neurendal.bandje crosstalkOverlap 0.6` / `crosstalkDb 6`.
+        /// From `defaults write com.neurendal.bandje crosstalkOverlap 0.6` / `crosstalkDb 6`. Read from
+        /// `Prefs.store`: under `DIRECT` that is the App Group suite, so there the domain is
+        /// `~/Library/Group\ Containers/KKWHW59YC3.je.bandje.shared/Library/Preferences/KKWHW59YC3.je.bandje.shared`.
         static var current: CrosstalkSettings {
-            let d = UserDefaults.standard
+            let d = Prefs.store
             return CrosstalkSettings(overlap: d.object(forKey: "crosstalkOverlap") == nil ? 0.6 : d.double(forKey: "crosstalkOverlap"),
                                      db: d.object(forKey: "crosstalkDb") == nil ? 6 : d.double(forKey: "crosstalkDb"))
         }

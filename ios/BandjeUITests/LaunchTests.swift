@@ -14,6 +14,30 @@ final class LaunchTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["No recordings yet"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["importButton"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["iCloudUnreachable"].exists)
+    }
+
+    /// Syncing on while iOS gives no iCloud folder (the simulator is not signed in), with recordings
+    /// seen in iCloud before: after the grace period the empty list says they are in iCloud
+    /// (icloud-sync.md, "iCloud niet bereikbaar"), not "No recordings yet".
+    @MainActor
+    func testICloudUnreachableNotice() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset", "-iCloudSync", "YES", "-iCloudRecordingsSeen", "3", "-AppleLanguages", "(en)"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["No recordings yet"].waitForExistence(timeout: 5), "no notice before the grace period")
+        XCTAssertTrue(app.staticTexts["Your recordings are in iCloud"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.staticTexts["No recordings yet"].exists)
+    }
+
+    /// Never had recordings in iCloud: nothing is missing, so no notice.
+    @MainActor
+    func testICloudUnreachableWithoutRecordingsSeen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset", "-iCloudSync", "YES", "-iCloudRecordingsSeen", "0", "-AppleLanguages", "(en)"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["No recordings yet"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Your recordings are in iCloud"].waitForExistence(timeout: 15))
     }
 
     /// "Open in" with a video (same path as `--import`): the detail screen opens on the imported
@@ -319,6 +343,11 @@ final class LaunchTests: XCTestCase {
         for link in ["Questions and support", "band.je", "neurendal.com"] {
             XCTAssertTrue(app.buttons[link].exists || app.links[link].exists, link)
         }
+        // Share Diagnostics, with the line that it holds nothing about the user.
+        let diagnostics = app.buttons["shareDiagnostics"]
+        for _ in 0..<4 where !diagnostics.exists { app.swipeUp() }
+        XCTAssertTrue(diagnostics.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Only what happened in Band·je.'")).firstMatch.exists)
         app.buttons["aboutDone"].tap()
         // Restore the default (off) so other runs are not affected.
         app.buttons["aboutButton"].tap()

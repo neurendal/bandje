@@ -7,13 +7,15 @@ import SwiftUI
 // for `FreeAllowance.transcriptions` recordings (5, owner 2026-11-12), dictation for 15 minutes (a
 // one-time note at 10); Band·je Onbeperkt and Band·je Dicteren unlock the rest.
 // The rules and StoreKit live in BandjeKit (`Purchases`); this file holds the Mac's gates and screens.
-// Only the App Store build has a store. A build from source has everything unlocked and shows none
+// The App Store build has a store (StoreKit); the notarized build (`DIRECT`) has the same screens
+// with website licenses instead (BandjeDirect: Buy… opens the checkout in the browser, Enter
+// License…, no StoreKit call at all). A build from source has everything unlocked and shows none
 // of this, except a DEBUG build started with `-purchaseState free|used|unlimited|dictation|existing`
 // (selftest, screenshots; with `free`, `-freeDictationUsed <seconds>` starts with that much dictated).
 
 @MainActor
 enum Store {
-    /// The App Store build, or a DEBUG build with `-purchaseState`.
+    /// The App Store build, the notarized build, or a DEBUG build with `-purchaseState`.
     static let isActive: Bool = {
         #if APPSTORE
         return true
@@ -209,6 +211,7 @@ enum Store {
     }
 
     /// The price from the App Store; nil while it loads (or when the App Store can't be reached).
+    /// The notarized build: the website price, a constant.
     static func price(_ id: BandjeProduct) -> String? {
         if let product = purchases.product(id) { return product.displayPrice }
         #if DEBUG
@@ -350,6 +353,7 @@ struct PaywallView: View {
     @Environment(\.purchase) private var purchase
     @State private var busy = false
     @State private var message: String?
+    @State private var enteringLicense = false
     private var purchases: Purchases { Purchases.shared }
 
     var body: some View {
@@ -546,6 +550,7 @@ struct PurchasesSettings: View {
     @State private var busy = false
     @State private var message: String?
     @State private var redeeming = false
+    @State private var enteringLicense = false
     private var purchases: Purchases { Purchases.shared }
 
     /// Redeem Code… in the app menu opens this pane with the redeem sheet.
@@ -553,10 +558,11 @@ struct PurchasesSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SettingsCard(footer: purchases.pending ? tr("paywall.pending", "Wacht op goedkeuring. Band·je gaat verder zodra de aankoop rond is.") : nil) {
+            SettingsCard(footer: footer) {
                 SettingsRow(label: Store.statusLine) { EmptyView() }
             }
-            SettingsCard(footer: message ?? tr("store.footer", "Eén keer betalen, geen abonnement. Opnemen blijft altijd gratis, en wat je al hebt blijft van jou.")) {
+            // Everything owned: no "pay once" pitch any more.
+            SettingsCard(footer: message ?? (purchases.hasUnlimited ? nil : tr("store.footer", "Eén keer betalen, geen abonnement. Opnemen blijft altijd gratis, en wat je al hebt blijft van jou."))) {
                 row(.unlimited, tr("paywall.offer.unlimitedLong", "Transcriberen en dicteren zonder limiet."), owned: purchases.hasUnlimited)
                 Divider()
                 row(.dictation, tr("paywall.offer.dictation", "Dicteren zonder limiet."), owned: purchases.hasDictation)
@@ -579,6 +585,12 @@ struct PurchasesSettings: View {
         }
     }
 
+    /// Under the status line: a pending App Store purchase, or (notarized build) the license.
+    private var footer: String? {
+        return purchases.pending ? tr("paywall.pending", "Wacht op goedkeuring. Band·je gaat verder zodra de aankoop rond is.") : nil
+    }
+
+    /// Redeem Code… in the app menu; in the notarized build Enter License… (the key sheet).
     private func redeemIfAsked() {
         guard Self.redeemOnAppear else { return }
         Self.redeemOnAppear = false
@@ -588,8 +600,11 @@ struct PurchasesSettings: View {
     private func row(_ id: BandjeProduct, _ note: String, owned: Bool) -> some View {
         SettingsRow(label: Store.name(id), note: note) {
             if owned {
-                Label(tr("store.unlocked", "Ontgrendeld"), systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.secondary)
+                Label {
+                    Text(tr("store.unlocked", "Ontgrendeld")).foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                }
             } else if let price = Store.price(id) {
                 Button(tr("store.buyFor", "Koop voor %@", price)) { buy(id) }
                     .disabled(busy)

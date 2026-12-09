@@ -1,4 +1,6 @@
+import BandjeKit
 import Foundation
+import Observation
 
 /// Reads and writes in the recordings folder through `NSFileCoordinator`: with iCloud sync on, other
 /// devices change the same files, and a coordinated read downloads a file that is still in iCloud.
@@ -66,11 +68,16 @@ enum ICloudSync {
 
     enum Availability { case available, noAccount, noContainer }
 
-    /// Resolved once at launch by `prepare()` (the lookup can block). Nil without an iCloud account,
+    /// Resolved by `prepare()` at launch (the lookup can block), and again when the iCloud account
+    /// changes while Band·je runs (`ICloudStatus.identityChanged`). Nil without an iCloud account,
     /// with iCloud Drive off, or in a build without the iCloud entitlement (local `make` builds).
     nonisolated(unsafe) private(set) static var container: URL?
-    /// True once `prepare()` has asked iCloud (whatever the answer): from then on `directory` is final.
+    /// True once `prepare()` has asked iCloud (whatever the answer): from then on `directory` is known.
+    /// It changes again only when iCloud comes or goes (a new `prepare()`); jobs keep the folder URLs
+    /// they started with, so a change never moves anything.
     nonisolated(unsafe) private(set) static var prepared = false
+    /// The newest lookup: an older one that answers later never overwrites its answer.
+    @MainActor private static var lookups = 0
 
     static var availability: Availability {
         if FileManager.default.ubiquityIdentityToken == nil { return .noAccount }
@@ -80,8 +87,8 @@ enum ICloudSync {
     static var documents: URL? { container?.appendingPathComponent("Documents", isDirectory: true) }
 
     static var isOn: Bool {
-        get { UserDefaults.standard.bool(forKey: settingKey) }
-        set { UserDefaults.standard.set(newValue, forKey: settingKey) }
+        get { Prefs.store.bool(forKey: settingKey) }
+        set { Prefs.store.set(newValue, forKey: settingKey) }
     }
 
     /// Syncing: the setting is on and iCloud Drive is there.
@@ -93,13 +100,58 @@ enum ICloudSync {
         return support.appendingPathComponent("Bandje/Recording", isDirectory: true)
     }
 
-    /// At launch, off the main thread: find the container and make sure `Documents` exists.
+    /// At launch (and when the iCloud account changes), off the main thread: find the container and
+    /// make sure `Documents` exists. Posts `.bandjeICloudReady` with the answer.
     @MainActor static func prepare() async {
+        lookups += 1
+        let mine = lookups
         let url = await Task.detached { FileManager.default.url(forUbiquityContainerIdentifier: containerID) }.value
+        guard mine == lookups else { return }  // a newer lookup answers instead
         container = url
         prepared = true
         if let documents { try? FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true) }
         NotificationCenter.default.post(name: .bandjeICloudReady, object: nil)
+    }
+
+    // MARK: iCloud not reachable while syncing is on (../specs/icloud-sync.md, "iCloud niet bereikbaar")
+
+    /// How many recordings the library last saw in iCloud (a count, never names): only when there
+    /// were some does a list without them say they are missing. Removed when sync is turned off.
+    static let seenKey = "iCloudRecordingsSeen"
+
+    /// iCloud is there for syncing: an account and the container (signed in, iCloud Drive on, and
+    /// Band·je on under iCloud Drive).
+    nonisolated static func isReachable(hasAccount: Bool, hasContainer: Bool) -> Bool { hasAccount && hasContainer }
+
+    static var isReachableNow: Bool {
+        isReachable(hasAccount: FileManager.default.ubiquityIdentityToken != nil, hasContainer: documents != nil)
+    }
+
+    /// What the window says about recordings missing from iCloud.
+    enum Notice: Equatable {
+        case none
+        /// The list is empty: in the middle, "Je opnames staan in iCloud" with the explanation.
+        case empty
+        /// The list still shows recordings from this Mac: one quiet line at its top.
+        case row
+    }
+
+    /// `unreachable`: confirmed after the second look; `seen`: `seenKey`; `listEmpty`: no recordings,
+    /// no folders and no recording running.
+    nonisolated static func notice(unreachable: Bool, seen: Int, listEmpty: Bool) -> Notice {
+        guard unreachable, seen > 0 else { return .none }
+        return listEmpty ? .empty : .row
+    }
+
+    /// The recordings among `folders` that are in iCloud (`documents`, also in a library folder there).
+    nonisolated static func cloudCount(_ folders: [URL], in documents: URL) -> Int {
+        let root = documents.standardizedFileURL.path + "/"
+        return folders.filter { $0.standardizedFileURL.path.hasPrefix(root) }.count
+    }
+
+    /// The explanation, in the middle of an empty list and under the line above a list.
+    static var unreachableText: String {
+        tr("icloud.unreachable.text", "iCloud is niet bereikbaar. Controleer in Systeeminstellingen of je bent ingelogd bij iCloud en of iCloud Drive aanstaat voor Band·je. Er is niets verwijderd.")
     }
 
     /// Turning sync on or off moves the recordings folder: never while something writes into it.
@@ -204,7 +256,7 @@ enum ICloudSync {
     /// The recording folders in `dir` by their `created` (folders without `.bandje.json` are left out).
     nonisolated static func byCreated(_ dir: URL) -> [Date: [URL]] {
         var out: [Date: [URL]] = [:]
-        for folder in OutputLocation.recordingFolders(in: dir) {
+        for folder in OutputLocation.allRecordingFolders(in: dir) {
             if let created = RecordingMeta.read(from: folder)?.created { out[created, default: []].append(folder) }
         }
         return out
@@ -269,10 +321,11 @@ enum ICloudSync {
     /// same recording is already there. Then the local folder goes to the Trash (never deleted
     /// outright) only when the iCloud copy holds everything; in doubt it stays where it is.
     nonisolated static func moveIn(_ folder: URL, into target: URL, index: [Date: [URL]],
+                                   move: (URL, URL) throws -> URL = { try publish($0, into: $1) },
                                    toTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws -> MoveOutcome {
         switch counterpart(of: folder, in: index) {
         case .none:
-            _ = try publish(folder, into: target)
+            _ = try move(folder, target)
             return .moved
         case .same(let copy) where holdsEverything(copy, of: folder):
             try toTrash(folder)
@@ -282,9 +335,80 @@ enum ICloudSync {
         }
     }
 
-    /// True when the recording `folder` is in the staging folder.
+    /// Turning sync on with Move: every recording in `local` (folders included) into `documents`
+    /// (`moveIn`); each library folder is made in iCloud with its colour, and goes here once empty.
+    nonisolated static func moveAllIn(from local: URL, to documents: URL,
+                                      move: (URL, URL) throws -> URL = { try publish($0, into: $1) },
+                                      toTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
+        -> (failed: [String], kept: [String], alreadyThere: Int) {
+        var failed: [String] = [], kept: [String] = [], alreadyThere = 0
+        let index = byCreated(documents)
+        for folder in OutputLocation.allRecordingFolders(in: local) {
+            do {
+                var target = documents
+                if let name = OutputLocation.folderName(of: folder) {
+                    let color = FolderMeta.read(from: folder.deletingLastPathComponent())?.color ?? FolderColor.none
+                    target = try OutputLocation.ensureFolder(named: name, color: color, in: documents)
+                }
+                switch try moveIn(folder, into: target, index: index, move: move, toTrash: toTrash) {
+                case .moved: break
+                case .alreadyThere: alreadyThere += 1
+                case .keptLocal: kept.append(folder.lastPathComponent)
+                }
+            } catch {
+                failed.append(folder.lastPathComponent)
+            }
+        }
+        for dir in OutputLocation.folderDirectories(in: local) {
+            let color = FolderMeta.read(from: dir)?.color ?? FolderColor.none
+            // Only an emptied folder goes: a file the user put there keeps it here.
+            guard (try? OutputLocation.ensureFolder(named: dir.lastPathComponent, color: color, in: documents)) != nil,
+                  LibraryFolders.isEmptyFolder(dir) else { continue }
+            try? toTrash(dir)
+        }
+        return (failed, kept, alreadyThere)
+    }
+
+    /// Turning sync off with Copy: every recording in `documents` (folders included) copied to
+    /// `local` unless it is there already; library folders are made here with their colour. Stops
+    /// when the disk gets too full (`diskFull`); what was not copied is in `failed`.
+    static func copyAllOut(from documents: URL, to local: URL,
+                           diskFull: @escaping @Sendable () -> Bool = { false }) async -> (failed: [String], alreadyHere: Int, diskFull: Bool) {
+        var failed: [String] = [], alreadyHere = 0
+        var index = await Task.detached(priority: .userInitiated) { byCreated(local) }.value
+        let folders = OutputLocation.allRecordingFolders(in: documents)
+        for (i, folder) in folders.enumerated() {
+            let known = index
+            if case .same = await Task.detached(priority: .userInitiated, operation: { counterpart(of: folder, in: known) }).value {
+                alreadyHere += 1
+                continue
+            }
+            if await Task.detached(priority: .utility, operation: diskFull).value {
+                return (failed + folders[i...].map(\.lastPathComponent), alreadyHere, true)
+            }
+            do {
+                var target = local
+                if let name = OutputLocation.folderName(of: folder) {
+                    let color = FolderMeta.read(from: folder.deletingLastPathComponent())?.color ?? FolderColor.none
+                    target = try OutputLocation.ensureFolder(named: name, color: color, in: local)
+                }
+                let copy = try await copyRecording(folder, into: target)
+                if let created = RecordingMeta.read(from: copy)?.created { index[created, default: []].append(copy) }
+            } catch {
+                failed.append(folder.lastPathComponent)
+            }
+        }
+        for dir in OutputLocation.folderDirectories(in: documents) {
+            _ = try? OutputLocation.ensureFolder(named: dir.lastPathComponent, color: FolderMeta.read(from: dir)?.color ?? FolderColor.none, in: local)
+        }
+        return (failed, alreadyHere, false)
+    }
+
+    /// True when the recording `folder` is in the staging folder (at its top or in a library folder there).
     static func isStaged(_ folder: URL) -> Bool {
-        folder.deletingLastPathComponent().standardizedFileURL.path == staging.standardizedFileURL.path
+        let parent = folder.deletingLastPathComponent().standardizedFileURL
+        let path = staging.standardizedFileURL.path
+        return parent.path == path || (FolderMeta.isFolder(parent) && parent.deletingLastPathComponent().standardizedFileURL.path == path)
     }
 
     /// A recording folder that waits in the staging folder while sync is on: not in iCloud yet
@@ -295,10 +419,9 @@ enum ICloudSync {
     /// left behind by a crash or a failed move.
     static func flushStagingPlan(staging: URL = staging) -> [URL] {
         let fm = FileManager.default
-        let folders = (try? fm.contentsOfDirectory(at: staging, includingPropertiesForKeys: [.isDirectoryKey],
-                                                   options: .skipsHiddenFiles)) ?? []
+        // At the top, and in library folders (a recording moved into a folder before it reached iCloud).
+        let folders = OutputLocation.allRecordingFolders(in: staging)
         return folders.filter { folder in
-            guard (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return false }
             let files = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
             return !files.contains { $0.hasSuffix(".caf") } && files.contains { $0.hasSuffix(".m4a") }
                 && RecordingMeta.read(from: folder)?.recording != true
@@ -333,11 +456,23 @@ enum ICloudSync {
             }
             do {
                 let destination = try await Task.detached(priority: .userInitiated) {
-                    try active ? publish(folder, into: target) : moveLocal(folder, into: target)
+                    // In a library folder: into the folder of the same name there.
+                    var into = target
+                    if let name = OutputLocation.folderName(of: folder) {
+                        let color = FolderMeta.read(from: folder.deletingLastPathComponent())?.color ?? FolderColor.none
+                        into = try OutputLocation.ensureFolder(named: name, color: color, in: target)
+                    }
+                    let moved = try active ? publish(folder, into: into) : moveLocal(folder, into: into)
+                    // The staging folder's library folder goes once it is empty.
+                    let parent = folder.deletingLastPathComponent()
+                    if FolderMeta.isFolder(parent), LibraryFolders.isEmptyFolder(parent) {
+                        try? FileManager.default.removeItem(at: parent)
+                    }
+                    return moved
                 }.value
                 result.moved.append((folder, destination))
             } catch {
-                NSLog("Bandje: a recording stays in the staging folder for now: \(error.localizedDescription)")
+                appLog.error("icloud: a recording stays in the staging folder for now: \(Diagnostics.code(error))")
                 result.failed.append(error)
             }
         }
@@ -362,11 +497,96 @@ enum ICloudSync {
     }
 }
 
+/// Whether the recordings in iCloud are missing from the list because iCloud is not reachable while
+/// syncing is on (../specs/icloud-sync.md, "iCloud niet bereikbaar terwijl synchroniseren aan staat").
+/// Decided only after a second look `grace` later (right after login, boot or an account switch
+/// macOS can give no container for a moment). Never moves, copies or deletes anything, and the
+/// setting stays on. When iCloud comes back (`NSUbiquityIdentityDidChange`) syncing resumes as at
+/// launch through `resume`.
+@MainActor @Observable
+final class ICloudStatus {
+    static let shared = ICloudStatus()
+
+    nonisolated static let grace: Duration = .seconds(8)
+
+    /// Confirmed: the setting is on but iCloud is not there.
+    private(set) var unreachable = false
+    /// `seenKey` when it was confirmed (a count; 0 = nothing is missing).
+    private(set) var seen = 0
+
+    /// The app follows the folder as it is now: watcher, staging folder, templates, menu.
+    @ObservationIgnored var resume: () async -> Void = {}
+    @ObservationIgnored private var recheck: Task<Void, Never>?
+
+    func notice(listEmpty: Bool) -> ICloudSync.Notice {
+        ICloudSync.notice(unreachable: unreachable, seen: seen, listEmpty: listEmpty)
+    }
+
+    /// After `ICloudSync.prepare()`: reachable (or sync off) clears the state; otherwise a second look
+    /// after `grace`, which asks iCloud again.
+    func check() {
+        guard ICloudSync.isOn, !ICloudSync.isReachableNow else {
+            clear()
+            return
+        }
+        guard recheck == nil else { return }
+        recheck = Task {
+            try? await Task.sleep(for: Self.grace)
+            guard !Task.isCancelled else { return }
+            recheck = nil
+            await ICloudSync.prepare()
+            guard ICloudSync.isOn else { return clear() }
+            if ICloudSync.isReachableNow {
+                // There by now: carry on quietly, as at launch.
+                clear()
+                appLog.notice("icloud: reachable at the second look, resumed")
+                await resume()
+            } else {
+                unreachable = true
+                seen = Prefs.store.integer(forKey: ICloudSync.seenKey)
+                appLog.notice("icloud: unreachable confirmed (\(ICloudSync.availability), \(seen) recordings seen before)")
+            }
+        }
+    }
+
+    /// The iCloud account came, went or changed while Band·je runs: look up the container again;
+    /// with sync on, the app follows the folder as it is now and the list is read again.
+    func identityChanged() async {
+        appLog.notice("icloud: account changed, sync \(ICloudSync.isOn ? "on" : "off")")
+        await ICloudSync.prepare()
+        if ICloudSync.isOn { await resume() }
+        check()
+    }
+
+    func clear() {
+        if unreachable { appLog.notice("icloud: reachable again") }
+        recheck?.cancel()
+        recheck = nil
+        unreachable = false
+        seen = 0
+    }
+
+    /// Sync turned off: everything is in the local folder again; nothing is missing.
+    func syncTurnedOff() {
+        clear()
+        Prefs.store.removeObject(forKey: ICloudSync.seenKey)
+    }
+
+    #if DEBUG
+    /// `--selftest-snapshot window --icloud-unreachable`: the confirmed state at once, from the real
+    /// setting and container (a local build has no container), for a screenshot of the notice.
+    func confirmForSnapshot() {
+        unreachable = ICloudSync.isOn && !ICloudSync.isReachableNow
+        seen = Prefs.store.integer(forKey: ICloudSync.seenKey)
+    }
+    #endif
+}
+
 extension Notification.Name {
     /// Something changed in the recordings folder (this Mac or another device): the menu and the
     /// window refresh. Coalesced: at most one per 300 ms.
     static let bandjeLibraryChanged = Notification.Name("bandjeLibraryChanged")
-    /// iCloud answered at launch (container known or not): Settings show the real state.
+    /// iCloud answered (at launch, or again after an account change): Settings show the real state.
     static let bandjeICloudReady = Notification.Name("bandjeICloudReady")
 }
 

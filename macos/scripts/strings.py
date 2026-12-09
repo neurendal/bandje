@@ -4,6 +4,11 @@
 Source of truth for Dutch: the `tr("key", "Dutch text", ...)` calls in Sources/ and the usage
 descriptions in Resources/Info.plist. Translations: Resources/Localization/<lang>.lproj/.
 
+The notarized build's private Direct/ folder (absent from the public repo) adds the table Direct:
+`trDirect("key", "Dutch text")` calls in Sources/ (under `#if DIRECT`) and Direct/Sources/, with
+translations in Direct/Localization/<lang>.lproj/Direct.strings. Without Direct/ that table and its
+calls are skipped, so `check` and `extract` see only the public tables.
+
   scripts/strings.py extract           writes nl.lproj from the code (run after changing texts)
   scripts/strings.py check             every language has every key, same placeholders (exit 1 if not)
   scripts/strings.py export out.csv    one row per text, one column per language (for review)
@@ -19,28 +24,48 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOC = os.path.join(ROOT, "Resources", "Localization")
+DIRECT = os.path.join(ROOT, "Direct")
+HAS_DIRECT = os.path.isdir(os.path.join(DIRECT, "Sources", "BandjeDirect"))
+DIRECT_LOC = os.path.join(DIRECT, "Localization")
 LANGS = ["nl", "en", "de", "fr", "es", "it", "pt", "pl", "ru", "uk"]
-TABLES = ["Localizable", "InfoPlist"]
+TABLES = ["Localizable", "InfoPlist"] + (["Direct"] if HAS_DIRECT else [])
 PLIST_KEYS = ["NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"]
 TR = re.compile(r'\btr\(\s*"([^"]+)",\s*"((?:[^"\\]|\\.)*)"')
+TR_DIRECT = re.compile(r'\btrDirect\(\s*"([^"]+)",\s*"((?:[^"\\]|\\.)*)"')
 ENTRY = re.compile(r'^"((?:[^"\\]|\\.)*)"\s*=\s*"((?:[^"\\]|\\.)*)";\s*$')
 PLACEHOLDER = re.compile(r'%(?:\d+\$)?@|%%')
 
 
 def source_texts():
     """{table: {key: (dutch, context)}} from the code and Info.plist."""
-    texts = {"Localizable": {}, "InfoPlist": {}}
-    for path in sorted(glob.glob(os.path.join(ROOT, "Sources", "Bandje", "*.swift"))):
+    texts = {table: {} for table in TABLES}
+    public = glob.glob(os.path.join(ROOT, "Sources", "Bandje", "*.swift"))
+    # Direct/: the notarized build's private package. Its `tr` reads Localizable.strings too, but
+    # only for keys the public code also uses; its own texts use `trDirect` (table Direct).
+    private = glob.glob(os.path.join(DIRECT, "Sources", "BandjeDirect", "*.swift")) if HAS_DIRECT else []
+    patterns = [("Localizable", TR)] + ([("Direct", TR_DIRECT)] if HAS_DIRECT else [])
+    private_only = {}
+    for path in sorted(public) + sorted(private):
         name = os.path.basename(path)
         for line_no, line in enumerate(open(path, encoding="utf-8"), 1):
-            for key, text in TR.findall(line):
-                if "\\(" in text:
-                    sys.exit("%s:%d: string interpolation inside tr(); use %%@" % (name, line_no))
-                old = texts["Localizable"].get(key)
-                if old and old[0] != text:
-                    sys.exit("%s:%d: key %s has two different Dutch texts" % (name, line_no, key))
-                if not old:
-                    texts["Localizable"][key] = (text, name)
+            for table, pattern in patterns:
+                for key, text in pattern.findall(line):
+                    if "\\(" in text:
+                        sys.exit("%s:%d: string interpolation inside tr(); use %%@" % (name, line_no))
+                    old = texts[table].get(key)
+                    if old and old[0] != text:
+                        sys.exit("%s:%d: key %s has two different Dutch texts" % (name, line_no, key))
+                    if not old:
+                        texts[table][key] = (text, name)
+                        if table == "Localizable" and path in private:
+                            private_only[key] = (name, line_no)
+    # A Localizable key only Direct/ uses would be "unused" in the public repo: use trDirect.
+    for key, (name, line_no) in sorted(private_only.items()):
+        sys.exit("%s:%d: key %s is used only in Direct/; use trDirect (table Direct)" % (name, line_no, key))
+    if HAS_DIRECT:
+        both = set(texts["Localizable"]) & set(texts["Direct"])
+        if both:
+            sys.exit("keys in both Localizable and Direct: %s" % ", ".join(sorted(both)))
     with open(os.path.join(ROOT, "Resources", "Info.plist"), "rb") as f:
         info = plistlib.load(f)
     for key in PLIST_KEYS:
@@ -52,8 +77,12 @@ def escape(s):
     return s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
+def table_dir(table):
+    return DIRECT_LOC if table == "Direct" else LOC
+
+
 def read_table(lang, table):
-    path = os.path.join(LOC, lang + ".lproj", table + ".strings")
+    path = os.path.join(table_dir(table), lang + ".lproj", table + ".strings")
     out = {}
     if os.path.exists(path):
         for line in open(path, encoding="utf-8"):
@@ -64,8 +93,8 @@ def read_table(lang, table):
 
 
 def write_table(lang, table, values, texts):
-    os.makedirs(os.path.join(LOC, lang + ".lproj"), exist_ok=True)
-    path = os.path.join(LOC, lang + ".lproj", table + ".strings")
+    os.makedirs(os.path.join(table_dir(table), lang + ".lproj"), exist_ok=True)
+    path = os.path.join(table_dir(table), lang + ".lproj", table + ".strings")
     with open(path, "w", encoding="utf-8") as f:
         f.write("/* Bandje, %s, %s. Generated order; edit values only. Placeholders %%@ / %%1$@ must stay. */\n\n" % (lang, table))
         for key in sorted(texts[table]):

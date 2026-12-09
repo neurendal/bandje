@@ -158,7 +158,7 @@ enum WebExport {
     /// `summaries` (Share › PDF and Print, specs/share.md): each under its heading after the header
     /// lines, then "Transcript" above the turns; `turns` false leaves the turns out.
     static func pdf(_ t: Transcript, locale: Locale = TranscriptWriter.appLocale, cassette: NSImage? = nil,
-                    summaries: [Summary] = [], turns includeTurns: Bool = true) -> Data {
+                    summaries: [Summary] = [], turns includeTurns: Bool = true, note: String? = nil) -> Data {
         let text = NSMutableAttributedString()
         func add(_ string: String, _ font: NSFont, _ color: NSColor = .black, after: CGFloat = 0, indent: CGFloat = 0) {
             let style = NSMutableParagraphStyle()
@@ -188,6 +188,10 @@ enum WebExport {
                 }
             }
             if blocks.isEmpty { add("", .systemFont(ofSize: 11.5), after: 12) }
+        }
+        // A line in place of the transcript (a folder export's recording without one).
+        if let note {
+            add(note, NSFontManager.shared.convert(.systemFont(ofSize: 11), toHaveTrait: .italicFontMask), grey, after: 8)
         }
         if !summaries.isEmpty && includeTurns {
             add(tr("window.transcript", "Transcript"), .systemFont(ofSize: 15, weight: .bold), after: 8)
@@ -681,14 +685,14 @@ enum ReviewPrompt {
         return now.timeIntervalSince(firstLaunch) >= 7 * 86_400
     }
 
-    static var firstLaunch: Date? { UserDefaults.standard.object(forKey: "firstLaunchDate") as? Date }
+    static var firstLaunch: Date? { Prefs.store.object(forKey: "firstLaunchDate") as? Date }
 
     /// Called at every launch: remembers the first one.
     static func noteLaunch() {
-        if firstLaunch == nil { UserDefaults.standard.set(Date(), forKey: "firstLaunchDate") }
+        if firstLaunch == nil { Prefs.store.set(Date(), forKey: "firstLaunchDate") }
     }
 
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
-    static var askedVersion: String? { UserDefaults.standard.string(forKey: "reviewAskedVersion") }
-    static func noteAsked() { UserDefaults.standard.set(version, forKey: "reviewAskedVersion") }
+    static var askedVersion: String? { Prefs.store.string(forKey: "reviewAskedVersion") }
+    static func noteAsked() { Prefs.store.set(version, forKey: "reviewAskedVersion") }
 }

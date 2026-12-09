@@ -76,6 +76,7 @@ for s in --selftest --probe-permissions FakeMic PermissionProbe; do
   strings -a "$APP/Contents/MacOS/Bandje" | grep -q -- "$s" && die "DEBUG test hook '$s' in the release binary"
 done
 [ -f "$APP/Contents/Resources/Models/voz/meta.json" ] || die "models missing in the app"
+[ -z "$(xattr -lr "$APP" 2>/dev/null | grep com.apple.quarantine)" ] || die "com.apple.quarantine on files in the app (ITMS-91109)"
 # The App Group (docs/pro-sharing.md): filled in in Info.plist and signed into the entitlements.
 GROUP="$(plutil -extract BandjeAppGroup raw "$APP/Contents/Info.plist" 2>/dev/null)"
 case "$GROUP" in ""|*'$('*) die "BandjeAppGroup not filled in: '$GROUP'" ;; esac

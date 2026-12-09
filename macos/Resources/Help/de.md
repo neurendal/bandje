@@ -62,6 +62,19 @@ Wähle im Menü **Band·je öffnen** (⌘O). Das Fenster öffnet sich auch, wenn
 - **Mehr**: **Name und Farbe …** (oder klicke auf den Titel auf der Kassette): Name und Farbe der Kassette, **Sprecher benennen …**, **Im Finder zeigen**, **Löschen …** (in den Papierkorb).
 - Eine Aufnahme kannst du auch in der Liste löschen: klicke sie mit der rechten Maustaste an und wähle **Löschen …**, oder wähle sie aus und drücke ⌫. Band·je fragt vorher nach.
 
+### Ordner
+Halte Aufnahmen zusammen, für ein Projekt, einen Kunden oder ein Buch.
+
+- **Ordner › Neuer Ordner…** (⇧⌘N): gib einen Namen und eine Farbe. Die Farbe ist auch das Tag des Ordners im Finder.
+- Ordner stehen oben in der Liste. Klicke auf einen, um ihn zu öffnen; die runde Zurück-Taste oben (oder ⌘[) führt zurück. Die Aufnahme, die du gerade hörst, bleibt offen.
+- Bewegen: klicke mit rechts auf eine Aufnahme oder nutze **Mehr** daneben und wähle **In Ordner bewegen**. Gibt es noch keine Ordner, erstellt **Ordner erstellen…** einen und legt die Aufnahme hinein. **Start**, oben in diesem Menü, holt sie wieder aus dem Ordner.
+- Ist ein Ordner offen, nimmt die Aufnahmetaste im Fenster in diesen Ordner auf. Eine Aufnahme, die du in der Menüleiste oder mit dem Kurzbefehl startest, kommt oben in die Liste.
+- Mehrere auf einmal: ⌘-Klick oder ⇧-Klick auf Aufnahmen (⌘A wählt alle), dann Rechtsklick für **In Ordner bewegen** oder **Aufnahmen löschen …**. Mehrere löschen fragt zweimal: tippe das angezeigte Wort.
+- Klicke mit rechts auf einen Ordner für **Name und Farbe …**, **Exportieren…** (eine Markdown-, PDF- oder Textdatei mit allen Aufnahmen, älteste oder neueste zuerst, mit oder ohne Zusammenfassungen) und **Löschen …**. Ein Ordner mit Aufnahmen fragt zweimal: tippe das angezeigte Wort. Der Ordner und seine Aufnahmen kommen in den Papierkorb.
+- Die Suche oben findet Aufnahmen in allen Ordnern; in einem Ordner sucht sie nur dort.
+- Ordner werden wie Aufnahmen über iCloud synchronisiert. Aktualisiere Band·je auf deinem iPhone und iPad auch auf 1.2: ältere Versionen zeigen Aufnahmen in einem Ordner nicht.
+- Lieber eine kurze Liste? Schalte **Ordner in der Liste zeigen** in den [Einstellungen](#settings) › Speicher aus und öffne Ordner über das Menü **Ordner**, auch im Menü in der Menüleiste.
+
 ## Diktat {#dictation}
 Drücke ⌃⌥⌘D, sprich, und dein Text liegt in der Zwischenablage. Füge ihn mit ⌘V dort ein, wo dein Cursor steht: in einem Chat, einer E-Mail, einem Editor oder im Terminal.
 
@@ -240,6 +253,9 @@ Zusammenfassungen brauchen macOS 26 oder neuer mit eingeschaltetem Apple Intelli
 
 ### Der Kurzbefehl funktioniert nicht
 Vielleicht verwendet eine andere App dieselbe Kombination. Wähle in den [weiteren Einstellungen](#settings) eine andere.
+
+### Diagnose für den Support
+Wähle **Help › Diagnose exportieren …** (oder halte ⌥ im Menü von Band·je in der Menüleiste gedrückt) und sichere die Datei, um sie an den Support zu schicken. Sie enthält nur, was in Band·je passiert ist, deine Einstellungen und Anzahlen: keine Aufnahmetitel, keine Transkripte, kein Audio. Band·je verschickt sie nie selbst.
 
 ## Über Band·je {#about}
 Band·je wird von Neurendal B.V. in den Niederlanden entwickelt.

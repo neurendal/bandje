@@ -4,6 +4,10 @@
 # and screenshots need one.
 SIM ?= $(shell xcrun simctl list devices available | grep -m1 "iPhone 17 Pro .[0-9A-F]" | grep -oE "[0-9A-F-]{36}" || xcrun simctl list devices available | grep -m1 "iPhone .*[0-9A-F]\{8\}-" | grep -oE "[0-9A-F-]{36}")
 BUILD_DEST = $(if $(SIM),id=$(SIM),generic/platform=iOS Simulator)
+# The private license build (Licensing/README.md): on when Licensing/ exists (never in the public
+# export). `make build BANDJE_LICENSE=NO` builds the public app from this repo.
+BANDJE_LICENSE ?= $(if $(wildcard Licensing/project.yml),YES,NO)
+export BANDJE_LICENSE
 PROJECT = Bandje.xcodeproj
 SCHEME = Bandje
 DERIVED = build/DerivedData
@@ -15,6 +19,7 @@ SIM_APP = $(DERIVED)/Build/Products/Debug-iphonesimulator/Bandje.app
 
 gen:
 	xcodegen generate --quiet
+	@if [ "$(BANDJE_LICENSE)" = YES ]; then Licensing/check-entitlements.sh; fi
 
 resolve: gen
 	$(XCB) -resolvePackageDependencies

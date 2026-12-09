@@ -62,6 +62,19 @@ Scegli **Apri Band·je** nel menu (⌘O). La finestra si apre anche quando avvii
 - **Altro**: **Nome e colore…** (o fai clic sul titolo sulla musicassetta): il nome e il colore della musicassetta, **Nomina parlanti…**, **Mostra nel Finder**, **Elimina…** (nel Cestino).
 - Puoi eliminare una registrazione anche dall’elenco: fai clic destro su di essa e scegli **Elimina…**, oppure selezionala e premi ⌫. Band·je chiede prima conferma.
 
+### Cartelle
+Tieni insieme le registrazioni, per un progetto, un cliente o un libro.
+
+- **Cartelle › Nuova cartella…** (⇧⌘N): dai un nome e un colore. Il colore è anche il tag della cartella nel Finder.
+- Le cartelle sono in cima all’elenco. Fai clic su una per aprirla; il pulsante tondo Indietro in alto (o ⌘[) torna indietro. La registrazione che stai ascoltando resta aperta.
+- Spostare: fai clic destro su una registrazione, oppure usa **Altro** accanto, e scegli **Sposta in cartella**. Se non ci sono ancora cartelle, **Crea cartella…** ne crea una e ci sposta la registrazione. **Home**, in cima a quel menu, la toglie di nuovo dalla cartella.
+- Con una cartella aperta, il pulsante di registrazione nella finestra registra in quella cartella. Una registrazione avviata dalla barra dei menu o con l’abbreviazione va in cima all’elenco.
+- Più di una alla volta: ⌘-clic o ⇧-clic sulle registrazioni (⌘A le seleziona tutte), poi clic destro per **Sposta in cartella** o **Elimina registrazioni…**. Eliminarne diverse chiede due volte: digita la parola mostrata.
+- Fai clic destro su una cartella per **Nome e colore…**, **Esporta…** (un solo file Markdown, PDF o di testo con tutte le registrazioni, prima le più vecchie o le più recenti, con o senza riassunti) ed **Elimina…**. Una cartella con registrazioni chiede due volte: digita la parola mostrata. La cartella e le sue registrazioni vanno nel Cestino.
+- La ricerca in alto trova le registrazioni in tutte le cartelle; dentro una cartella cerca solo lì.
+- Le cartelle si sincronizzano con iCloud come le registrazioni. Aggiorna Band·je alla 1.2 anche su iPhone e iPad: le versioni precedenti non mostrano le registrazioni che sono in una cartella.
+- Preferisci un elenco corto? Disattiva **Mostra le cartelle nell’elenco** in [Impostazioni](#settings) › Archiviazione e apri le cartelle dal menu **Cartelle**, anche nel menu della barra dei menu.
+
 ## Dettatura {#dictation}
 Premi ⌃⌥⌘D, parla e il tuo testo è negli Appunti. Incollalo con ⌘V dove si trova il cursore: in una chat, un’email, un editor o Terminal.
 
@@ -240,6 +253,9 @@ I riassunti richiedono macOS 26 o successivo con Apple Intelligence attivo in Im
 
 ### L’abbreviazione non funziona
 Un’altra app potrebbe usare la stessa combinazione. Scegline un’altra in [Impostazioni](#settings).
+
+### Diagnostica per l’assistenza
+Scegli **Help › Esporta diagnostica…** (o tieni premuto ⌥ nel menu di Band·je nella barra dei menu) e salva il file per inviarlo all’assistenza. Contiene solo ciò che è successo in Band·je, le tue impostazioni e dei conteggi: nessun titolo di registrazione, nessuna trascrizione, nessun audio. Band·je non lo invia mai da solo.
 
 ## Informazioni su Band·je {#about}
 Band·je è realizzato da Neurendal B.V. nei Paesi Bassi.

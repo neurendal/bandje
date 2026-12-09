@@ -62,6 +62,19 @@ Wybierz **Otwórz Band·je** w menu (⌘O). Okno otwiera się też, gdy sam uruc
 - **Więcej**: **Nazwa i kolor…** (albo kliknij tytuł na kasecie): nazwa i kolor kasety, **Nazwij mówców…**, **Pokaż w Finderze**, **Usuń…** (do Kosza).
 - Nagranie możesz też usunąć z listy: kliknij je prawym przyciskiem i wybierz **Usuń…** albo zaznacz je i naciśnij ⌫. Band·je najpierw zapyta.
 
+### Foldery
+Trzymaj nagrania razem, dla projektu, klienta lub książki.
+
+- **Foldery › Nowy folder…** (⇧⌘N): nadaj nazwę i kolor. Kolor jest też tagiem folderu w Finderze.
+- Foldery są na górze listy. Kliknij folder, aby go otworzyć; okrągły przycisk powrotu na górze (lub ⌘[) prowadzi z powrotem. Nagranie, którego słuchasz, zostaje otwarte.
+- Przenoszenie: kliknij nagranie prawym przyciskiem albo użyj **Więcej** obok i wybierz **Przenieś do folderu**. Gdy nie ma jeszcze folderów, **Utwórz folder…** tworzy go i przenosi do niego nagranie. **Start**, na górze tego menu, wyjmuje je znowu z folderu.
+- Gdy folder jest otwarty, przycisk nagrywania w oknie nagrywa do tego folderu. Nagranie rozpoczęte z paska menu lub skrótem trafia na górę listy.
+- Kilka naraz: ⌘-kliknij lub ⇧-kliknij nagrania (⌘A zaznacza wszystkie), a potem kliknij prawym przyciskiem, aby wybrać **Przenieś do folderu** lub **Usuń nagrania…**. Usuwanie kilku pyta dwa razy: wpisz pokazane słowo.
+- Kliknij folder prawym przyciskiem, aby wybrać **Nazwa i kolor…**, **Eksportuj…** (jeden plik Markdown, PDF lub tekstowy ze wszystkimi nagraniami, od najstarszych lub od najnowszych, z podsumowaniami lub bez) i **Usuń…**. Folder z nagraniami pyta dwa razy: wpisz pokazane słowo. Folder i nagrania w nim trafiają do Kosza.
+- Wyszukiwanie na górze znajduje nagrania we wszystkich folderach; w folderze szuka tylko w nim.
+- Foldery synchronizują się przez iCloud tak jak nagrania. Zaktualizuj Band·je do wersji 1.2 także na iPhonie i iPadzie: starsze wersje nie pokazują nagrań, które są w folderze.
+- Wolisz krótką listę? Wyłącz **Pokazuj foldery na liście** w [Ustawieniach](#settings) › Przechowywanie i otwieraj foldery z menu **Foldery**, także w menu na pasku menu.
+
 ## Dyktowanie {#dictation}
 Naciśnij ⌃⌥⌘D, mów, a tekst trafi do schowka. Wklej go przez ⌘V tam, gdzie jest kursor: w czacie, e-mailu, edytorze lub Terminalu.
 
@@ -240,6 +253,9 @@ Podsumowania wymagają macOS 26 lub nowszego z Apple Intelligence włączonym w 
 
 ### Skrót nie działa
 Inna aplikacja może używać tej samej kombinacji. Wybierz inną w [Ustawienia](#settings).
+
+### Diagnostyka dla pomocy technicznej
+Wybierz **Help › Eksportuj diagnostykę…** (albo przytrzymaj ⌥ w menu Band·je na pasku menu) i zapisz plik, aby wysłać go do pomocy technicznej. Zawiera tylko to, co działo się w Band·je, Twoje ustawienia i liczby: żadnych tytułów nagrań, transkrypcji ani dźwięku. Band·je nigdy nie wysyła go sam.
 
 ## Band·je – informacje {#about}
 Band·je tworzy Neurendal B.V. w Holandii.

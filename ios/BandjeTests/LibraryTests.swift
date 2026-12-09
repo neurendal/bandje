@@ -151,6 +151,266 @@ struct LibraryTests {
         #expect(abs(scanned[0].duration - 1) < 0.05)
     }
 
+    // MARK: Folders (../specs/folders.md)
+
+    @Test func scanFindsRecordingsInFolders() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeRecording("Loose", in: dir)
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .blue, in: dir)
+        try makeRecording("Opa", in: folder)
+        let scanned = Storage.scan(dir)
+        #expect(Set(scanned.map(\.title)) == ["Loose", "Opa"])
+        #expect(scanned.first { $0.title == "Opa" }?.folderName == "Hoofdstuk")
+        #expect(scanned.first { $0.title == "Loose" }?.folderName == nil)
+        #expect(Storage.folderDirectories(in: dir).map(\.lastPathComponent) == ["Hoofdstuk"])
+    }
+
+    @Test func strayAudioInFolderIgnored() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .none, in: dir)
+        let opa = try makeRecording("Opa", in: folder)
+        try FileManager.default.copyItem(at: opa.appending(path: "Opa.m4a"), to: folder.appending(path: "x.m4a"))
+        let scanned = Storage.scan(dir)
+        #expect(scanned.map(\.title) == ["Opa"])
+        #expect(scanned.first?.folderName == "Hoofdstuk")
+    }
+
+    @Test func nestedFolderIgnored() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .none, in: dir)
+        let nested = try LibraryFolders.create(named: "Deel", color: .none, in: folder)
+        try makeRecording("Diep", in: nested)
+        #expect(Storage.scan(dir).isEmpty)
+    }
+
+    @Test func openDocumentInsideFolder() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .none, in: dir)
+        let opa = try makeRecording("Opa", in: folder)
+        let loose = try makeRecording("Loose", in: dir)
+        #expect(Storage.isRecordingFolder(opa, roots: [dir]))
+        #expect(Storage.isRecordingFolder(loose, roots: [dir]))
+        #expect(!Storage.isRecordingFolder(folder, roots: [dir]))
+        #expect(!Storage.isRecordingFolder(FileManager.default.temporaryDirectory.appending(path: "x/y"), roots: [dir]))
+    }
+
+    /// A move for tests: `setUbiquitous` needs a real iCloud container.
+    private static let plainMove: @Sendable (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
+
+    /// Recording with a folder open: into that library folder, made with marker and colour when
+    /// missing (folders.md 10.4).
+    @Test func newRecordingInFolder() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let caf = try Storage.newRecording(title: "T", date: Date(), in: dir, folder: "Lutra", color: .blue)
+        #expect(caf.standardizedFileURL.path == dir.appending(path: "Lutra/T/T.caf").standardizedFileURL.path)
+        #expect(FolderMeta.read(from: dir.appending(path: "Lutra"))?.color == .blue)
+        let top = try Storage.newRecording(title: "U", date: Date(), in: dir)
+        #expect(top.standardizedFileURL.path == dir.appending(path: "U/U.caf").standardizedFileURL.path)
+    }
+
+    /// A recording running into a folder holds it: rename and delete wait (review of folders.md 10.4).
+    @Test func runningRecordingHoldsItsFolder() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let running = try Storage.newRecording(title: "Now", date: Date(), in: dir, folder: "Lutra").deletingLastPathComponent()
+        let lutra = dir.appending(path: "Lutra")
+        #expect(Storage.holdsRecording([lutra], recording: running))
+        #expect(!Storage.holdsRecording([lutra], recording: nil))
+        let top = try Storage.newRecording(title: "Top", date: Date(), in: dir).deletingLastPathComponent()
+        #expect(!Storage.holdsRecording([lutra], recording: top))
+    }
+
+    @Test func moveIntoFolderAndBack() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let opa = try makeRecording("Opa", in: dir)
+        let moved = try Storage.moveRecording(opa, toFolder: "Hoofdstuk", color: .blue, root: dir)
+        #expect(moved.path(percentEncoded: false).hasSuffix("/Hoofdstuk/Opa/"))
+        #expect(FolderMeta.read(from: dir.appending(path: "Hoofdstuk")) == FolderMeta(color: .blue))
+        #expect(Storage.scan(dir).first?.folderName == "Hoofdstuk")
+        let back = try Storage.moveRecording(moved, toFolder: nil, color: .none, root: dir)
+        #expect(Storage.canonical(back) == Storage.canonical(dir.appending(path: "Opa")))
+        #expect(Storage.scan(dir).first?.folderName == nil)
+        #expect(try files(in: back).contains("Opa.m4a"))
+    }
+
+    @Test func moveNameTaken() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .none, in: dir)
+        try makeRecording("Opa", in: folder)
+        let opa = try makeRecording("Opa", in: dir)
+        let moved = try Storage.moveRecording(opa, toFolder: "Hoofdstuk", color: .none, root: dir)
+        #expect(moved.lastPathComponent == "Opa 2")
+        #expect(try files(in: moved).contains("Opa 2.m4a"))
+        #expect(try files(in: folder.appending(path: "Opa")).contains("Opa.m4a"))
+    }
+
+    @Test func createFolderUnique() throws {
+        let a = try tempDir(), b = try tempDir()
+        defer { try? FileManager.default.removeItem(at: a); try? FileManager.default.removeItem(at: b) }
+        try makeRecording("Hoofdstuk", in: a)
+        try LibraryFolders.create(named: "Hoofdstuk 2", color: .none, in: b)
+        #expect(Storage.newFolderName("Hoofdstuk", roots: [a, b]) == "Hoofdstuk 3")
+        #expect(Storage.newFolderName("templates", roots: [a]) == "templates 1")
+        #expect(Storage.newFolderName("Nieuw", roots: [a, b]) == "Nieuw")
+    }
+
+    @Test func renameFolderKeepsRecordings() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .red, in: dir)
+        try makeRecording("Opa", in: folder)
+        let renamed = try Storage.renameFolder(folder, to: "Jeugd", color: .green)
+        #expect(renamed.lastPathComponent == "Jeugd")
+        #expect(FolderMeta.read(from: renamed) == FolderMeta(color: .green))
+        #expect(FinderTag.color(of: renamed) == .green)
+        #expect(Storage.scan(dir).first?.folderName == "Jeugd")
+        // Case only.
+        let cased = try Storage.renameFolder(renamed, to: "JEUGD", color: .green)
+        #expect(cased.lastPathComponent == "JEUGD")
+        #expect(Storage.scan(dir).count == 1)
+    }
+
+    @Test func renameFolderTakenName() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .none, in: dir)
+        try makeRecording("Jeugd", in: dir)
+        let wanted = Storage.newFolderName("Jeugd", roots: [dir])
+        let renamed = try Storage.renameFolder(folder, to: wanted, color: .none)
+        #expect(renamed.lastPathComponent == "Jeugd 2")
+    }
+
+    @Test func deleteFolderRemovesRecordings() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .none, in: dir)
+        try makeRecording("Opa", in: folder)
+        try makeRecording("Loose", in: dir)
+        try Storage.delete(folder)
+        #expect(Storage.scan(dir).map(\.title) == ["Loose"])
+        #expect(Storage.folderDirectories(in: dir).isEmpty)
+    }
+
+    @Test func publishKeepsFolder() throws {
+        let local = try tempDir(), cloud = try tempDir()
+        defer { try? FileManager.default.removeItem(at: local); try? FileManager.default.removeItem(at: cloud) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .purple, in: local)
+        let opa = try makeRecording("Opa", in: folder)
+        let published = Storage.publish(opa, cloud: cloud, move: Self.plainMove)
+        #expect(Storage.canonical(published) == Storage.canonical(cloud.appending(path: "Hoofdstuk/Opa")))
+        #expect(FolderMeta.read(from: cloud.appending(path: "Hoofdstuk")) == FolderMeta(color: .purple))
+        // Already in iCloud: stays.
+        #expect(Storage.canonical(Storage.publish(published, cloud: cloud, move: Self.plainMove)) == Storage.canonical(published))
+    }
+
+    /// The last recording of a local library folder goes to iCloud: the emptied local folder (only
+    /// its marker left) goes too, so it does not linger next to the iCloud one; one with another
+    /// recording stays (review of folders.md 10.4).
+    @Test func publishRemovesEmptiedLocalFolder() throws {
+        let local = try tempDir(), cloud = try tempDir()
+        defer { try? FileManager.default.removeItem(at: local); try? FileManager.default.removeItem(at: cloud) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .purple, in: local)
+        let opa = try makeRecording("Opa", in: folder)
+        let oma = try makeRecording("Oma", in: folder)
+        _ = Storage.publish(opa, cloud: cloud, move: Self.plainMove)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        _ = Storage.publish(oma, cloud: cloud, move: Self.plainMove)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(Storage.scan(cloud.appending(path: "Hoofdstuk")).count == 2)
+    }
+
+    /// Select: a ticked recording that is updated meanwhile (a transcript came in) stays ticked,
+    /// as its new self; one that is gone drops out (folders.md 10.6).
+    @Test func repickFollowsUpdatedRecordings() {
+        let a = URL(fileURLWithPath: "/r/a"), b = URL(fileURLWithPath: "/r/b")
+        let old = Recording(folder: a, audio: nil, date: .distantPast, duration: 30, markers: [])
+        var updated = old
+        updated.transcript = a.appending(path: "a.json")
+        let gone = Recording(folder: b, audio: nil, date: .distantPast, duration: 5, markers: [])
+        let repicked = Library.repick([old, gone], in: [updated])
+        #expect(repicked == [updated])
+    }
+
+    @Test func publishAllWithFoldersTwice() throws {
+        let local = try tempDir(), cloud = try tempDir()
+        defer { try? FileManager.default.removeItem(at: local); try? FileManager.default.removeItem(at: cloud) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .blue, in: local)
+        // Different starts: recordings starting within the same second count as the same one.
+        try makeRecording("Opa", in: folder, date: Date(timeIntervalSince1970: 1_700_000_000))
+        try makeRecording("Loose", in: local, date: Date(timeIntervalSince1970: 1_800_000_000))
+        try LibraryFolders.create(named: "Leeg", color: .none, in: local)
+        CloudSync.publishAll(from: local, to: cloud, skip: [], move: Self.plainMove)
+        #expect(Set(Storage.scan(cloud).map { "\($0.folderName ?? "-")/\($0.title)" }) == ["Hoofdstuk/Opa", "-/Loose"])
+        #expect(Storage.folderDirectories(in: cloud).map(\.lastPathComponent).sorted() == ["Hoofdstuk", "Leeg"])
+        #expect(Storage.scan(local).isEmpty)
+        #expect(Storage.folderDirectories(in: local).isEmpty)
+        // Sync off copies back; on again: no " 2" copies.
+        CloudSync.copyBack(from: cloud, to: local, isDownloaded: { _ in true })
+        #expect(Set(Storage.scan(local).map { "\($0.folderName ?? "-")/\($0.title)" }) == ["Hoofdstuk/Opa", "-/Loose"])
+        #expect(FolderMeta.read(from: local.appending(path: "Hoofdstuk")) == FolderMeta(color: .blue))
+        CloudSync.publishAll(from: local, to: cloud, skip: [], move: Self.plainMove)
+        #expect(Storage.scan(cloud).count == 2)
+        #expect(Storage.scan(local).isEmpty)
+    }
+
+    /// iCloud has a recording named like the folder: every recording of the folder lands in one "X 2".
+    @Test func publishAllWithNameClashKeepsOneFolder() throws {
+        let local = try tempDir(), cloud = try tempDir()
+        defer { try? FileManager.default.removeItem(at: local); try? FileManager.default.removeItem(at: cloud) }
+        let folder = try LibraryFolders.create(named: "Interviews", color: .green, in: local)
+        for (i, name) in ["A", "B", "C"].enumerated() {
+            try makeRecording(name, in: folder, date: Date(timeIntervalSince1970: 1_700_000_000 + Double(i) * 100))
+        }
+        try makeRecording("Interviews", in: cloud, date: Date(timeIntervalSince1970: 1_600_000_000))
+        CloudSync.publishAll(from: local, to: cloud, skip: [], move: Self.plainMove)
+        #expect(Storage.folderDirectories(in: cloud).map(\.lastPathComponent) == ["Interviews 2"])
+        #expect(Set(Storage.scan(cloud).map { "\($0.folderName ?? "-")/\($0.title)" })
+                == ["-/Interviews", "Interviews 2/A", "Interviews 2/B", "Interviews 2/C"])
+    }
+
+    /// A file the user put in a folder is never deleted with the emptied folder.
+    @Test func publishAllKeepsLooseFilesInAFolder() throws {
+        let local = try tempDir(), cloud = try tempDir()
+        defer { try? FileManager.default.removeItem(at: local); try? FileManager.default.removeItem(at: cloud) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .none, in: local)
+        try makeRecording("Opa", in: folder)
+        FileManager.default.createFile(atPath: folder.appending(path: "notities.pdf").path, contents: Data([1]))
+        CloudSync.publishAll(from: local, to: cloud, skip: [], move: Self.plainMove)
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "notities.pdf").path))
+        #expect(Storage.scan(cloud).map(\.title) == ["Opa"])
+    }
+
+    @Test func turnOffCopiesFolders() throws {
+        let local = try tempDir(), cloud = try tempDir()
+        defer { try? FileManager.default.removeItem(at: local); try? FileManager.default.removeItem(at: cloud) }
+        let folder = try LibraryFolders.create(named: "Hoofdstuk", color: .orange, in: cloud)
+        try makeRecording("Opa", in: folder)
+        CloudSync.copyBack(from: cloud, to: local, isDownloaded: { _ in true })
+        CloudSync.copyBack(from: cloud, to: local, isDownloaded: { _ in true })
+        #expect(Storage.scan(local).map { "\($0.folderName ?? "-")/\($0.title)" } == ["Hoofdstuk/Opa"])
+        #expect(FolderMeta.read(from: local.appending(path: "Hoofdstuk")) == FolderMeta(color: .orange))
+    }
+
+    @Test func searchIncludesFolders() throws {
+        let root = URL(filePath: "/tmp/x", directoryHint: .isDirectory)
+        func rec(_ title: String, _ folder: String?) -> Recording {
+            Recording(folder: root.appending(path: title), audio: nil, date: .now, duration: 1, markers: [], folderName: folder)
+        }
+        let all = [rec("Opa vertelt", "Hoofdstuk"), rec("Memo", nil), rec("Oma", "Other")]
+        let texts = [root.appending(path: "Memo"): "opa zei iets"]
+        #expect(Library.search(all, texts: texts, query: "Opa", inFolder: nil).map(\.title) == ["Opa vertelt", "Memo"])
+        #expect(Library.search(all, texts: texts, query: "Opa", inFolder: "Other").isEmpty)
+        #expect(Library.search(all, texts: texts, query: "", inFolder: "hoofdstuk").map(\.title) == ["Opa vertelt"])
+        #expect(Library.search(all, texts: texts, query: "", inFolder: nil).count == 3)
+    }
+
     @Test func folderAddedInFilesWithoutSidecarIsARecording() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
