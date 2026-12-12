@@ -4,7 +4,7 @@ import Foundation
 import PDFKit
 import SwiftUI
 
-/// Export a folder as one file (../specs/folders.md 7): per recording what one recording's Share
+/// Export a folder as one file (specs/folders.md 7): per recording what one recording's Share
 /// gives (`ShareDocument`: title block, summaries, transcript with markers), one after another.
 enum FolderExportFormat: String, CaseIterable {
     case markdown, pdf, text

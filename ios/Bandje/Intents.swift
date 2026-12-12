@@ -27,6 +27,11 @@ enum RecordingCommands {
         guard consentShown else {
             throw RecorderError(message: String(localized: "Open Bandje to make your first recording."))
         }
+        // Live text on its own gives its microphone to the recording and reads the recording's
+        // copy once it runs (spec live-transcription 6.3, 13.2).
+        let live = LiveTranscription.shared
+        live.recordingWillStart()
+        defer { live.recordingDidStart() }
         #if DEBUG
         try await recorder.start(source: Selftest.uiFakeMic(), folder: folder, color: color)
         #else
@@ -71,6 +76,9 @@ enum RecordingCommands {
     static func stop() async -> URL? {
         let recorder = Recorder.shared
         guard recorder.isActive else { return nil }
+        // Stop ends everything (spec live-transcription 6.2a): the live text too, before the
+        // conversion, so the transcription after it finds Voz free.
+        LiveTranscription.shared.recordingStopping()
         await CloudSync.shared.resolveFolder()  // launched in the background for this: not set yet
         guard let folder = await recorder.stop() else { return nil }
         let library = Library.shared
@@ -227,5 +235,8 @@ struct BandjeShortcuts: AppShortcutsProvider {
         AppShortcut(intent: StopRecordingIntent(),
                     phrases: ["Stop the recording in \(.applicationName)", "Stop \(.applicationName)"],
                     shortTitle: "Stop Recording", systemImageName: "stop.circle")
+        AppShortcut(intent: LiveTranscribeIntent(),
+                    phrases: ["Live transcribe in \(.applicationName)", "Show live text in \(.applicationName)"],
+                    shortTitle: "Live Transcribe", systemImageName: "captions.bubble")
     }
 }

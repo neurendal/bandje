@@ -104,7 +104,8 @@ import Testing
         }
         // Files that hand the store on, or use it with a key from a parameter, with those keys.
         let passedOn: [String: [String]] = [
-            "Shortcuts.swift": ["shortcut.record", "shortcut.dictate", "shortcut.mark"],
+            "Shortcuts.swift": ["shortcut.record", "shortcut.dictate", "shortcut.mark", "shortcut.live"],
+            "LiveTextView.swift": ["live.textScale"],
             "FileWriter.swift": ["outputPath"],
             "Playback.swift": ["player.positions", "player.rate", "player.lastPlayed"],
             "Summarizer.swift": ["templateAdded."],
@@ -112,6 +113,7 @@ import Testing
             "RecordingView.swift": ["shareFormat."],
             "TranscriptWriter.swift": ["crosstalkOverlap", "crosstalkDb"],
             "BandjeApp.swift": ["shownUpdateOtherDevices120"],
+            "Dictation.swift": ["dictationSounds"],
         ]
         let literal = try Regex(#"forKey: "([^"]+)""#)
         let named = try Regex(#"forKey: (?:\w+\.)?([A-Za-z_]\w*)"#)

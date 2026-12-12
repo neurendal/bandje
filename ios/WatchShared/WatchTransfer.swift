@@ -13,7 +13,7 @@ struct WatchTransfer: Equatable, Sendable {
     var created: Date
     /// Seconds of audio.
     var duration: Double
-    /// Marker times in seconds of audio, 0.1 s (`../specs/markers.md`).
+    /// Marker times in seconds of audio, 0.1 s (`specs/markers.md`).
     var markers: [Double]
     /// The default title, in the Watch's language ("Opname 8 nov 10:30").
     var title: String

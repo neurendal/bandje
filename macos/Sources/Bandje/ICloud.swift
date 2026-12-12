@@ -60,7 +60,7 @@ enum Files {
 
 /// "Synchroniseer via iCloud" (Instellingen, default off). Recordings,
 /// transcripts, summaries and templates then live in the user's iCloud Drive › Band·je, shared with
-/// the iPhone app (bandje-ios docs/icloud-sync.md). Recording happens in a local staging folder;
+/// the iPhone app (ios/docs/icloud-sync.md). Recording happens in a local staging folder;
 /// the finished folder moves to iCloud with `setUbiquitous`. macOS syncs; our code has no network.
 enum ICloudSync {
     static let containerID = "iCloud.com.neurendal.bandje"
@@ -87,7 +87,12 @@ enum ICloudSync {
     static var documents: URL? { container?.appendingPathComponent("Documents", isDirectory: true) }
 
     static var isOn: Bool {
-        get { Prefs.store.bool(forKey: settingKey) }
+        get {
+            #if DEBUG
+            if LiveAppSelftest.isOn { return false } // its recordings stay in the selftest folder
+            #endif
+            return Prefs.store.bool(forKey: settingKey)
+        }
         set { Prefs.store.set(newValue, forKey: settingKey) }
     }
 
@@ -113,7 +118,7 @@ enum ICloudSync {
         NotificationCenter.default.post(name: .bandjeICloudReady, object: nil)
     }
 
-    // MARK: iCloud not reachable while syncing is on (../specs/icloud-sync.md, "iCloud niet bereikbaar")
+    // MARK: iCloud not reachable while syncing is on (specs/icloud-sync.md, "iCloud niet bereikbaar")
 
     /// How many recordings the library last saw in iCloud (a count, never names): only when there
     /// were some does a list without them say they are missing. Removed when sync is turned off.
@@ -498,7 +503,7 @@ enum ICloudSync {
 }
 
 /// Whether the recordings in iCloud are missing from the list because iCloud is not reachable while
-/// syncing is on (../specs/icloud-sync.md, "iCloud niet bereikbaar terwijl synchroniseren aan staat").
+/// syncing is on (specs/icloud-sync.md, "iCloud niet bereikbaar terwijl synchroniseren aan staat").
 /// Decided only after a second look `grace` later (right after login, boot or an account switch
 /// macOS can give no container for a moment). Never moves, copies or deletes anything, and the
 /// setting stays on. When iCloud comes back (`NSUbiquityIdentityDidChange`) syncing resumes as at

@@ -1,4 +1,4 @@
-// Ported from the iPhone app (bandje-ios Bandje/Cassette.swift); keep the two in step.
+// Ported from the iPhone app (ios/Bandje/Cassette.swift); keep the two in step.
 import AppKit
 import AVFoundation
 import BandjeKit
@@ -470,7 +470,7 @@ func clock(_ seconds: TimeInterval) -> String {
 
 /// Square cover art put into the recording's `.m4a`, so Finder, Music and every app it is shared
 /// to show it: the cassette with its sticker on band.je's navy, "band.je" under it. The same as
-/// the iPhone's (bandje-ios `CoverArt`), with the same key, so either device's cover counts.
+/// the iPhone's (ios `CoverArt`), with the same key, so either device's cover counts.
 struct CoverArt: View {
     let title: String
     let duration: TimeInterval

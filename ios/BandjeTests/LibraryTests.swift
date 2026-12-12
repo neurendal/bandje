@@ -151,7 +151,7 @@ struct LibraryTests {
         #expect(abs(scanned[0].duration - 1) < 0.05)
     }
 
-    // MARK: Folders (../specs/folders.md)
+    // MARK: Folders (specs/folders.md)
 
     @Test func scanFindsRecordingsInFolders() throws {
         let dir = try tempDir()

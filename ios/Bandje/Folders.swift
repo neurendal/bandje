@@ -2,7 +2,7 @@
 import BandjeKit
 import SwiftUI
 
-// Library folders in the list (../specs/folders.md 4): rows at the top, a folder opens in the list
+// Library folders in the list (specs/folders.md 4): rows at the top, a folder opens in the list
 // column (the player stays), and the actions on folders.
 
 /// Where the list is: the top, the list of folders (the toolbar button, when folders are hidden
@@ -72,7 +72,7 @@ struct FolderRow: View {
     }
 }
 
-// MARK: Actions (../specs/folders.md 5 and 6)
+// MARK: Actions (specs/folders.md 5 and 6)
 
 /// The folder sheets and confirmations, shown from the list and from the player alike.
 @MainActor @Observable

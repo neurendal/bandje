@@ -83,12 +83,26 @@ Há duas formas de usar o atalho:
 - **Toque** em ⌃⌥⌘D: o Band·je ouve até você pressionar Return, ou ⌃⌥⌘D de novo. O próprio Return não é enviado ao app.
 - **Mantenha** ⌃⌥⌘D pressionado: o Band·je ouve enquanto você segura as teclas e coloca o texto na área de transferência quando você as solta.
 
-Pressione Esc para cancelar. O ícone na barra de menus fica laranja enquanto o Band·je ouve, com o tempo ao lado. Um ditado pode durar até cinco minutos; nos últimos 30 segundos, o tempo pisca.
+Pressione Esc para cancelar. O ícone na barra de menus fica laranja enquanto o Band·je ouve, com o tempo ao lado. Um ditado pode durar até cinco minutos; nos últimos 30 segundos, o tempo pisca. Quer ouvir? Ative **Som ao iniciar e ao parar** em [Ajustes](#settings) › Som: um som curto quando o Band·je começa a ouvir e quando para (não ao cancelar).
 
 ### Colar
 Depois de ditar, o texto fica na área de transferência e ⌘V aparece por um instante ao lado da fita cassete. Pressione ⌘V para colá-lo onde está o cursor. O texto fica na área de transferência até você copiar outra coisa, então você também pode colá-lo mais tarde ou em mais lugares.
 
 Nada do que você dita é salvo.
+
+## Transcrição ao vivo {#live}
+Veja em grande o que se diz, enquanto se diz.
+
+A transcrição ao vivo mostra as palavras no ecrã, em grande, enquanto alguém fala: uma ajuda para pessoas com dificuldades de audição e surdas, e para quem quer acompanhar. Acontece no seu Mac, como tudo no Band·je.
+
+- Inicie-a com **Transcrição ao vivo** no menu da barra de menus, abaixo de Gravar, ou prima ⌃⌥⌘L. Pode mudar o atalho em [Definições](#settings) › Atalhos. Prefere um botão? Ative **Botão de transcrição ao vivo ao lado de gravar** nas Definições: um botão mais pequeno à direita do botão de gravar na janela.
+- **Nada é guardado.** Sem gravação, o texto desaparece quando fecha a vista com ✕. Só é guardada uma gravação que você inicie, e depois de Parar recebe a transcrição habitual.
+- **Gravar também** (o botão vermelho) inicia uma gravação enquanto o texto ao vivo continua. Ao gravar, a cassete e o relógio ficam no topo. **Parar** termina a gravação e o texto ao vivo.
+- Durante uma gravação também pode mostrar o texto: clique no balão ao lado de Parar (ou **Mostrar texto ao vivo** no menu) e oculte-o com o mesmo botão.
+- **Tamanho do texto** (aA) torna o texto mais pequeno ou maior.
+- Não há escolha de idioma: o Band·je reconhece o idioma sozinho. Conhece 25 idiomas; com qualquer outro, o texto não faz sentido.
+- Os sons de ditado em [Definições](#settings) › Som também tocam no início e no fim do texto ao vivo.
+- **Grátis:** 15 minutos por dispositivo no total; só conta o tempo em que o Band·je ouve som (fala, mas também ruído ou música), não o silêncio. Quando restam 5 minutos, o Band·je avisa; quando acabam, uma mensagem diz-lho depois da sessão. O Band·je Ilimitado ([Band·je Ilimitado](#purchases)) não tem limite. Precisa dos modelos de voz, como a transcrição.
 
 ## Resumos {#summaries}
 O Band·je pode resumir uma conversa no formato que você escolher, com a Apple Intelligence no seu Mac.
@@ -189,11 +203,12 @@ O Band·je é grátis. Gravar é sempre grátis e nunca tem limite.
 
 - **Transcrever** é grátis para as suas 5 primeiras gravações. Uma gravação conta uma vez, quando a primeira transcrição termina; transcrevê-la de novo é grátis.
 - **Ditar** é grátis por 15 minutos de áudio ditado no total. Um ditado em andamento quando os minutos acabam termina normalmente. Depois de 10 minutos, o Band·je avisa uma vez quantos minutos grátis restam; o menu na barra de menus também mostra.
+- **[A transcrição ao vivo](#live)** é grátis por 15 minutos no total. Só conta o tempo em que o Band·je ouve som, não o silêncio. Uma sessão em andamento quando os minutos acabam continua até o fim.
 - O que você já tem continua sendo seu: transcrições, resumos, compartilhamento e exportação nunca são bloqueados. Resumos são grátis em qualquer transcrição.
 
 Duas compras, cada uma paga uma só vez, sem assinatura:
 
-- **Band·je Ilimitado**: transcrição e ditado sem limite.
+- **Band·je Ilimitado**: transcrição, ditado e transcrição ao vivo sem limite.
 - **Band·je Ditado**: ditado sem limite.
 
 Compre em **Ajustes… › Compras**, ou escolha **Comprar Band·je Ilimitado…** no menu Band·je enquanto a janela está aberta. Depois das transcrições grátis, **Transcrever** mostra primeiro o Band·je Ilimitado; uma transcrição automática não começa, e a gravação avisa.

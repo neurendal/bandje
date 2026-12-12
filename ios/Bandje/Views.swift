@@ -9,10 +9,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Library.self) private var library
     @Environment(Recorder.self) private var recorder
+    @Environment(LiveTranscription.self) private var live
+    /// "Live Transcribe button next to record" (live-transcription 6.3, off by default).
+    @AppStorage(LivePolicy.buttonKey) private var liveButton = false
     @State private var showRecorder = false
     @State private var startError: String?
     @State private var renaming: Recording?
@@ -32,7 +36,7 @@ struct LibraryView: View {
     /// lying down the list and the recording stay side by side, the fold between them.
     @State private var columns = NavigationSplitViewVisibility.automatic
     @State private var portrait = true
-    /// Library folders (../specs/folders.md): the pushed levels of the list (the list of folders,
+    /// Library folders (specs/folders.md): the pushed levels of the list (the list of folders,
     /// a folder), and whether folders show at its top.
     @State private var levelPath: [ListLevel] = []
     /// Pages whose list is scrolled past its name: the name shows small in the bar.
@@ -42,7 +46,7 @@ struct LibraryView: View {
     @State private var picked: Set<Recording> = []
     @AppStorage("showFoldersInList") private var showFolders = true
     @State private var folderUI = FolderUI()
-    /// 1.2.0: once, with sync on, "update Band·je on your Mac too" (../specs/folders.md 1).
+    /// 1.2.0: once, with sync on, "update Band·je on your Mac too" (specs/folders.md 1).
     @State private var updateNotice = false
 
     private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -233,6 +237,16 @@ struct LibraryView: View {
                             ProgressView().accessibilityLabel(Text("Importing"))
                         } else {
                             Menu("Import", systemImage: "plus") {
+                                // At the top (owner, live-transcription 6.3).
+                                // Large text: the menu is narrow and would hyphenate the name
+                                // ("Tran-scribe"); a line break between its words instead (owner).
+                                Button { startLive() } label: {
+                                    Label(typeSize >= .xLarge ? LocalizedStringKey("Live\nTranscribe") : LocalizedStringKey("Live Transcribe"),
+                                          systemImage: "captions.bubble")
+                                }
+                                .accessibilityLabel(Text("Live Transcribe"))
+                                .accessibilityIdentifier("liveTranscribe")
+                                Divider()
                                 Button(library.folders.isEmpty ? "Create Folder…" : "New Folder…", systemImage: "folder.badge.plus") {
                                     folderUI.newFolder()
                                 }
@@ -271,14 +285,20 @@ struct LibraryView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
             } else {
-                RecordButton(isRecording: recorder.isActive) {
-                    if recorder.isActive {
-                        showRecorder = true
-                    } else if !RecordingCommands.consentShown {
-                        showConsent = true
-                    } else {
-                        Task { await startRecording() }
+                // With the live button on: it sits right of the record button, and an equal empty
+                // slot left of it keeps the record button in the middle (live-transcription 6.3).
+                HStack(spacing: 22) {
+                    if liveButton { Color.clear.frame(width: LiveButton.size, height: LiveButton.size) }
+                    RecordButton(isRecording: recorder.isActive) {
+                        if recorder.isActive {
+                            showRecorder = true
+                        } else if !RecordingCommands.consentShown {
+                            showConsent = true
+                        } else {
+                            Task { await startRecording() }
+                        }
                     }
+                    if liveButton { LiveButton { startLive() } }
                 }
                 .padding(.bottom, 8)
             }
@@ -408,6 +428,7 @@ struct LibraryView: View {
             .sheet(isPresented: $showAbout) {
                 AboutView()
             }
+            .modifier(LiveHost(live: live, recorder: recorder, showRecorder: $showRecorder, showAbout: $showAbout))
             .alert("Can't record", isPresented: Binding(get: { startError != nil }, set: { if !$0 { startError = nil } })) {
                 Button("OK") {}
             } message: {
@@ -525,6 +546,13 @@ struct LibraryView: View {
         if size == .regular, selection == nil { selection = library.recordings.first }
     }
 
+    /// Live Transcribe from the + menu or the button next to record: the live screen, or during a
+    /// recording live text on the record screen; without free minutes, the paywall.
+    private func startLive() {
+        guard live.start() else { live.showPaywall = true; return }
+        if recorder.isActive { showRecorder = true }
+    }
+
     private func startRecording() async {
         do {
             // With a folder open, the new recording goes into it (folders.md 10.4).
@@ -535,6 +563,60 @@ struct LibraryView: View {
         } catch {
             startError = error.localizedDescription
         }
+    }
+}
+
+/// Live transcribe's screens and messages over the library (live-transcription 6.3): the live
+/// screen, the paywall, the used-up message, a failure, and the record screen when live text is
+/// turned on during a recording from outside.
+private struct LiveHost: ViewModifier {
+    let live: LiveTranscription
+    let recorder: Recorder
+    @Binding var showRecorder: Bool
+    @Binding var showAbout: Bool
+
+    func body(content: Content) -> some View {
+        content
+            // Live text on its own (live-transcription 6.3): the whole screen.
+            .fullScreenCover(isPresented: Binding(get: { live.mode == .alone && live.text != nil },
+                                                  set: { if !$0 { live.stop() } })) {
+                if let text = live.text {
+                    LiveScreen(live: live, text: text) {
+                        // ✕ while "Record Too" records: the recording goes on, on the record screen.
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(600))
+                            if recorder.isActive { showRecorder = true }
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: Binding(get: { live.showPaywall }, set: { live.showPaywall = $0 })) {
+                PaywallView()
+            }
+            .alert("Your free minutes of Live Transcribe are used up", isPresented: Binding(get: { live.showUsedUp }, set: { live.showUsedUp = $0 })) {
+                Button("OK", role: .cancel) {}
+                Button("Band·je Unlimited…") { live.showPaywall = true }
+            } message: {
+                Text("With \(String(localized: "Band·je Unlimited")) you use Live Transcribe without limit.")
+            }
+            .alert("Live text stopped", isPresented: Binding(get: { live.failure != nil }, set: { if !$0 { live.failure = nil } })) {
+                Button("OK") {}
+            } message: {
+                Text(live.failure ?? "")
+            }
+            // Live text opened from outside (an intent): the live screen covers the rest; during a
+            // recording, live text is on the record screen.
+            .onChange(of: live.mode) { _, mode in
+                switch mode {
+                case .alone:
+                    showRecorder = false
+                    showAbout = false
+                case .inRecording:
+                    if recorder.isActive { showRecorder = true }
+                case .off:
+                    break
+                }
+            }
     }
 }
 
@@ -1835,11 +1917,67 @@ struct RecordButton: View {
     }
 }
 
-/// The record screen: the cassette, the time, mark / stop / pause.
+/// Mark, Stop and pause: the record screen's buttons, also on the live screen while it records.
+/// Stop ends the recording and live text (live-transcription 6.2a); `stopped` runs after it.
+struct RecordControls: View {
+    @Environment(Recorder.self) private var recorder
+    private let stopped: () -> Void
+
+    init(stopped: @escaping () -> Void = {}) { self.stopped = stopped }
+
+    var body: some View {
+        HStack(spacing: 40) {
+            Button {
+                recorder.addMarker()
+            } label: {
+                Image(systemName: "flag")
+                    .frame(width: 56, height: 56)
+            }
+            .accessibilityLabel("Mark this moment")
+            .disabled(!recorder.isActive)
+
+            Button {
+                Task {
+                    await RecordingCommands.stop()
+                    stopped()
+                }
+            } label: {
+                Image(systemName: "stop.fill")
+                    .font(.title)
+                    .foregroundStyle(.red)
+                    .frame(width: 72, height: 72)
+            }
+            .accessibilityLabel("Stop")
+            .accessibilityIdentifier("stopButton")
+            .disabled(!recorder.isActive)
+
+            Button {
+                RecordingCommands.togglePause()
+            } label: {
+                Image(systemName: recorder.state == .paused ? "record.circle" : "pause.fill")
+                    .frame(width: 56, height: 56)
+            }
+            .accessibilityLabel(recorder.state == .paused ? Text("Resume") : Text("Pause"))
+            .disabled(!recorder.isActive)
+        }
+        .font(.title2)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+    }
+}
+
+/// The record screen: the cassette, the time, mark / stop / pause. The `captions.bubble` button
+/// shows the live text over it during the recording (live-transcription 6.3).
 struct RecordView: View {
     @Environment(Recorder.self) private var recorder
+    @Environment(LiveTranscription.self) private var live
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.colorScheme) private var scheme
+    @State private var paywall = false
+
+    /// The live text over this recording (toggled here, or "Record Too" from the live screen).
+    private var liveText: LiveText? { live.mode == .inRecording ? live.text : nil }
 
     @ViewBuilder private var display: some View {
         CassetteView(state: CassetteState(
@@ -1875,50 +2013,20 @@ struct RecordView: View {
         }
     }
 
-    @ViewBuilder private var controls: some View {
-        HStack(spacing: 40) {
-            Button {
-                recorder.addMarker()
-            } label: {
-                Image(systemName: "flag")
-                    .frame(width: 56, height: 56)
-            }
-            .accessibilityLabel("Mark this moment")
-            .disabled(!recorder.isActive)
-
-            Button {
-                Task {
-                    await RecordingCommands.stop()
-                    dismiss()
-                }
-            } label: {
-                Image(systemName: "stop.fill")
-                    .font(.title)
-                    .foregroundStyle(.red)
-                    .frame(width: 72, height: 72)
-            }
-            .accessibilityLabel("Stop")
-            .accessibilityIdentifier("stopButton")
-            .disabled(!recorder.isActive)
-
-            Button {
-                RecordingCommands.togglePause()
-            } label: {
-                Image(systemName: recorder.state == .paused ? "record.circle" : "pause.fill")
-                    .frame(width: 56, height: 56)
-            }
-            .accessibilityLabel(recorder.state == .paused ? Text("Resume") : Text("Pause"))
-            .disabled(!recorder.isActive)
-        }
-        .font(.title2)
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-    }
+    private var controls: some View { RecordControls { dismiss() } }
 
     var body: some View {
         NavigationStack {
             Group {
-                if sizeClass == .regular, #available(iOS 27.1, *) {
+                if let liveText {
+                    // Live text covers the cassette and the clock; the time moves small to the top.
+                    VStack(spacing: 8) {
+                        LiveRecordingClock()
+                        LiveTextView(model: liveText)
+                        controls
+                            .padding(.top, 8)
+                    }
+                } else if sizeClass == .regular, #available(iOS 27.1, *) {
                     // Wide (iPhone Duo open or half open, iPad): the system's split arrangement, side by
                     // side like a book, one above the other like a laptop, clear of the fold.
                     ArrangementView {
@@ -1960,9 +2068,23 @@ struct RecordView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        if !live.toggleInRecording() { paywall = true }
+                    } label: {
+                        Label(liveText == nil ? "Show Live Text" : "Hide Live Text",
+                              systemImage: liveText == nil ? "captions.bubble" : "captions.bubble.fill")
+                    }
+                    .tint(Color("ButtonAccent"))
+                    .disabled(!recorder.isActive)
+                    .accessibilityIdentifier("liveToggle")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Hide", systemImage: "chevron.down") { dismiss() }
                 }
             }
+            // With live text the whole screen has its plain white or black (spec 6.1).
+            .background(liveText == nil ? Color.clear : (scheme == .dark ? Color.black : Color.white))
+            .sheet(isPresented: $paywall) { PaywallView() }
             // Start and stop (SPEC 2); pausing and resuming stay silent.
             .sensoryFeedback(trigger: recorder.state) { old, new in
                 switch (old, new) {
@@ -1983,6 +2105,7 @@ struct RecordView: View {
         .environment(Playback.player)
         .environment(Transcriptions())
         .environment(SummaryJobs())
+        .environment(LiveTranscription())
 }
 
 // MARK: - Sharing audio with cover art

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import XCTest
 
-/// Library folders (../specs/folders.md): make a folder, move a recording into it, open it, go back,
+/// Library folders (specs/folders.md): make a folder, move a recording into it, open it, go back,
 /// hide the folders behind the toolbar button, and delete the folder in two steps.
 final class FolderUITests: XCTestCase {
     @MainActor

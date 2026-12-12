@@ -369,7 +369,8 @@ struct TranscriptionProgress: View {
 
     private var label: LocalizedStringKey {
         switch phase {
-        case .waiting: "Waiting…"
+        // Voz serves one at a time: a job waits while live text is on (live-transcription 13.1).
+        case .waiting: LiveTranscription.shared.isOn ? "Waiting for live transcription to stop" : "Waiting…"
         case .loading: "Preparing the speech model…"
         case .transcribing: "Transcribing…"
         case .speakers: "Recognising speakers…"

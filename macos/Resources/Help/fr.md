@@ -83,12 +83,26 @@ Il y a deux façons d’utiliser le raccourci :
 - **Appuyez brièvement** sur ⌃⌥⌘D : Band·je écoute jusqu’à ce que vous appuyiez sur Return, ou à nouveau sur ⌃⌥⌘D. La touche Return elle-même n’est pas envoyée à l’app.
 - **Maintenez** ⌃⌥⌘D : Band·je écoute tant que vous maintenez les touches et place le texte dans le presse-papiers quand vous les relâchez.
 
-Appuyez sur Esc pour annuler. L’icône de la barre des menus devient orange pendant que Band·je écoute, avec la durée à côté. Une dictée peut durer jusqu’à cinq minutes ; pendant les 30 dernières secondes, la durée clignote.
+Appuyez sur Esc pour annuler. L’icône de la barre des menus devient orange pendant que Band·je écoute, avec la durée à côté. Une dictée peut durer jusqu’à cinq minutes ; pendant les 30 dernières secondes, la durée clignote. Vous voulez l’entendre ? Activez **Son au début et à la fin** dans [Réglages](#settings) › Son : un son bref quand Band·je commence à écouter et quand il s’arrête (pas quand vous annulez).
 
 ### Coller
 Après la dictée, le texte est dans le presse-papiers et ⌘V s’affiche un instant à côté de la cassette. Appuyez sur ⌘V pour le coller là où se trouve votre curseur. Le texte reste dans le presse-papiers jusqu’à ce que vous copiiez autre chose : vous pouvez donc aussi le coller plus tard ou à plusieurs endroits.
 
 Rien de ce que vous dictez n’est conservé.
+
+## Transcription en direct {#live}
+Voyez en grand ce qui se dit, pendant qu’on le dit.
+
+La transcription en direct affiche les mots à l’écran, en grand, pendant que quelqu’un parle : une aide pour les personnes malentendantes et sourdes, et pour tous ceux qui veulent suivre. Tout se passe sur votre Mac, comme dans Band·je en général.
+
+- Lancez-la avec **Transcription en direct** dans le menu de la barre des menus, sous Enregistrer, ou appuyez sur ⌃⌥⌘L. Vous pouvez changer le raccourci dans les [Réglages](#settings) › Raccourcis. Vous préférez un bouton ? Activez **Bouton de transcription en direct à côté d’Enregistrer** dans les Réglages : un bouton plus petit à droite du bouton d’enregistrement dans la fenêtre.
+- **Rien n’est conservé.** Sans enregistrement, le texte disparaît quand vous fermez la vue avec ✕. Seul un enregistrement que vous lancez est conservé, et il reçoit après Stop la transcription habituelle.
+- **Enregistrer aussi** (le bouton rouge) lance un enregistrement pendant que le texte en direct reste affiché. Pendant l’enregistrement, la cassette et l’horloge s’affichent en haut. **Stop** met fin à l’enregistrement et au texte en direct.
+- Pendant un enregistrement, vous pouvez aussi afficher le texte : cliquez sur la bulle à côté de Stop (ou **Afficher le texte en direct** dans le menu) et masquez-le avec le même bouton.
+- **Taille du texte** (aA) rend le texte plus petit ou plus grand.
+- Il n’y a pas de choix de langue : Band·je reconnaît la langue lui-même. Il en connaît 25 ; pour toute autre langue, le texte n’a pas de sens.
+- Les sons de dictée dans les [Réglages](#settings) › Son retentissent aussi au début et à la fin du texte en direct.
+- **Gratuit :** 15 minutes par appareil au total ; seul compte le temps où Band·je entend du son (la parole, mais aussi du bruit ou de la musique), pas le silence. Quand il en reste 5, Band·je le dit ; quand elles sont épuisées, un message l’annonce après la séance. Band·je Illimité ([Band·je Illimité](#purchases)) n’a pas de limite. Il faut les modèles vocaux, comme pour transcrire.
 
 ## Résumés {#summaries}
 Band·je peut résumer une conversation sous la forme de votre choix, avec Apple Intelligence sur votre Mac.
@@ -189,11 +203,12 @@ Band·je est gratuit. L’enregistrement est toujours gratuit et jamais limité.
 
 - **La transcription** est gratuite pour vos 5 premiers enregistrements. Un enregistrement compte une fois, quand sa première transcription est terminée ; le transcrire à nouveau est gratuit.
 - **La dictée** est gratuite pour 15 minutes d’audio dicté au total. Une dictée en cours quand les minutes sont épuisées se termine normalement. Après 10 minutes, Band·je indique une fois combien de minutes gratuites il reste ; le menu de la barre des menus l’affiche aussi.
+- **[La transcription en direct](#live)** est gratuite pour 15 minutes au total. Seul compte le temps où Band·je entend du son, pas le silence. Une séance en cours quand les minutes sont épuisées continue jusqu’au bout.
 - Ce que vous avez déjà reste à vous : transcriptions, résumés, partage et exports ne sont jamais verrouillés. Les résumés sont gratuits sur chaque transcription.
 
 Deux achats, chacun payé une seule fois, sans abonnement :
 
-- **Band·je Illimité** : transcription et dictée sans limite.
+- **Band·je Illimité** : transcription, dictée et transcription en direct sans limite.
 - **Band·je Dictée** : dictée sans limite.
 
 Achetez-les dans **Réglages… › Achats**, ou choisissez **Acheter Band·je Illimité…** dans le menu Band·je quand la fenêtre est ouverte. Une fois les transcriptions gratuites utilisées, **Transcrire** affiche d’abord Band·je Illimité ; une transcription automatique ne démarre pas, et l’enregistrement l’indique.

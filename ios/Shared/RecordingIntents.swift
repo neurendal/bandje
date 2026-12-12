@@ -97,3 +97,20 @@ struct RecordingToggleIntent: SetValueIntent, AudioRecordingIntent, LiveActivity
         return .result()
     }
 }
+
+/// Live transcribe (specs/live-transcription.md 6.3): opens Band·je on the live screen. Siri,
+/// Shortcuts, the Action button and the Control (`LiveTranscribeControl`). Nothing is recorded or
+/// saved; without free live minutes the app shows the paywall instead.
+struct LiveTranscribeIntent: AppIntent {
+    static let title: LocalizedStringResource = "Live Transcribe"
+    static let description = IntentDescription("Opens Bandje and shows what is being said, large, as it is said. Nothing is saved.")
+    static var supportedModes: IntentModes { .foreground(.immediate) }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !WIDGET_EXTENSION
+        LiveTranscription.shared.startFromIntent()
+        #endif
+        return .result()
+    }
+}

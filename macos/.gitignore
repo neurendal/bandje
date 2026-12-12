@@ -6,6 +6,5 @@ __pycache__/
 # Test audio is made locally with macOS voices: scripts/dev/make-fixtures.sh
 Tests/fixtures/*.wav
 mas/Bandje.xcodeproj/
-Direct/Bandje.xcodeproj/
 Tests/StoreKitTests/BandjeStoreKitTests.xcodeproj/
 # build/ above covers build/direct/ (the direct build's Info.plist)

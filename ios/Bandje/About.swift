@@ -12,6 +12,7 @@ struct AboutView: View {
     @AppStorage("detectSpeakers") private var detectSpeakers = true
     @AppStorage(LocationTag.settingKey) private var saveLocation = false
     @AppStorage("showFoldersInList") private var showFolders = true
+    @AppStorage(LivePolicy.buttonKey) private var liveButton = false
     private var sync = CloudSync.shared
 
     private static let neurendal = URL(string: "https://neurendal.com")!
@@ -95,6 +96,16 @@ struct AboutView: View {
                     Text(sync.isAvailable
                          ? "Recordings, transcripts and summaries go to iCloud Drive › Bandje and appear on your other devices. Apple encrypts them end to end when Advanced Data Protection is on. Turning it off keeps everything in iCloud."
                          : "Sign in to iCloud and turn on iCloud Drive in Settings to sync recordings with your other devices.")
+                }
+
+                Section {
+                    Toggle("Live Transcribe button next to record", isOn: $liveButton)
+                        .tint(.green)
+                        .accessibilityIdentifier("liveButtonToggle")
+                } header: {
+                    Text("Live Transcribe")
+                } footer: {
+                    Text("A smaller button to the right of the record button. Live Transcribe is also at the top of the + menu.")
                 }
 
                 if OnDeviceSummarizer.isAvailable {
@@ -424,6 +435,7 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     point("record.circle", "Record with one tap", "From the app, Control Centre, the Lock Screen or with Siri.")
                     point("text.quote", "Who said what", "Transcription in 25 languages, with the speakers, on this device.")
+                    point("captions.bubble", "Live Transcribe", "What is being said, large on screen while it is said. Nothing is saved.")
                     if OnDeviceSummarizer.isAvailable {
                         point("sparkles", "Summaries in your template", "Made by Apple Intelligence on this device.")
                     }

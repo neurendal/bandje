@@ -95,12 +95,26 @@ There are two ways to use the shortcut:
 - **Tap** ⌃⌥⌘D: Band·je listens until you press Return, or ⌃⌥⌘D again. The Return itself is not sent to the app.
 - **Hold** ⌃⌥⌘D: Band·je listens while you hold the keys and puts the text on the clipboard when you let go.
 
-Press Esc to cancel. The menu bar icon turns orange while Band·je listens, with the time next to it. One dictation can last up to five minutes; in the last 30 seconds the time blinks.
+Press Esc to cancel. The menu bar icon turns orange while Band·je listens, with the time next to it. One dictation can last up to five minutes; in the last 30 seconds the time blinks. Want to hear it? Turn on **Sound when starting and stopping** in [Settings](#settings) › Sound: a short sound when Band·je starts listening and when it stops (not when you cancel).
 
 ### Pasting
 After dictating, the text is on the clipboard and ⌘V shows next to the cassette for a moment. Press ⌘V to paste it where your cursor is. The text stays on the clipboard until you copy something else, so you can also paste it later or in more places.
 
 Nothing you dictate is saved.
+
+## Live Transcribe {#live}
+See what is being said, large, while it is said.
+
+Live transcription shows the words on your screen while someone speaks, as large text: an aid for hard of hearing and deaf people, and for anyone who wants to follow along. It happens on your Mac, like everything in Band·je.
+
+- Start it from **Live Transcribe** in the menu bar menu, below Record, or press ⌃⌥⌘L. You can change the shortcut in [Settings](#settings) › Shortcuts. Prefer a button? Turn on **Live Transcribe button next to record** in Settings: a smaller button to the right of the record button in the window.
+- **Nothing is kept.** Without a recording, the text is gone when you close the view with ✕. Only a recording you start is saved, and then the usual transcription after Stop makes its transcript.
+- **Record Too** (the red button) starts a recording while the live text stays. While recording, the cassette and the clock show at the top. **Stop** ends the recording and the live text.
+- During a recording you can also show the text: click the speech bubble next to Stop (or **Show Live Text** in the menu) and hide it again with the same button.
+- **Text Size** (aA) makes the text smaller or larger.
+- There is no language choice: Band·je hears the language itself. It knows 25 languages; for any other language the text is nonsense.
+- The dictation sounds in [Settings](#settings) › Sound play for the start and stop of live text too.
+- **Free:** 15 minutes per device in total; only the time Band·je hears sound counts (speech, but also noise or music); silence doesn't. With 5 minutes left Band·je says so; when they are used up, a message tells you after the session. Band·je Unlimited ([Band·je Unlimited](#purchases)) has no limit. It needs the speech models, like transcribing.
 
 ## Summaries {#summaries}
 Band·je can summarize a conversation in a form you choose, with Apple Intelligence on your Mac.
@@ -201,11 +215,12 @@ Band·je is free. Recording is always free and never limited.
 
 - **Transcribing** is free for your first 5 recordings. A recording counts once, when its first transcription finishes; transcribing it again is free.
 - **Dictation** is free for 15 minutes of dictated audio in total. A dictation that is running when the minutes run out finishes normally. After 10 minutes Band·je says once how many free minutes are left; the menu bar menu shows it too.
+- **[Live Transcribe](#live)** is free for 15 minutes in total. Only the time Band·je hears sound counts, silence doesn't. A session that is running when the minutes run out goes on to the end.
 - What you already have stays yours: transcripts, summaries, sharing and exports are never locked. Summaries are free on every transcript.
 
 Two purchases, each paid once, no subscription:
 
-- **Band·je Unlimited**: transcribing and dictation without limit.
+- **Band·je Unlimited**: transcribing, dictation and live transcription without limit.
 - **Band·je Dictation**: dictation without limit.
 
 Buy them in **Settings… › Purchases**, or choose **Buy Band·je Unlimited…** in the Band·je menu while the window is open. Once the free transcriptions are used, **Transcribe** shows Band·je Unlimited first; an automatic transcription doesn't start, and the recording says so.

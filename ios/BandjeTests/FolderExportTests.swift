@@ -5,7 +5,7 @@ import PDFKit
 import Testing
 @testable import Bandje
 
-/// Export a folder as one file (../specs/folders.md 7).
+/// Export a folder as one file (specs/folders.md 7).
 @Suite(.serialized)
 struct FolderExportTests {
     /// "Hoofdstuk 3" with an older recording with a transcript and a summary, and a newer one without.

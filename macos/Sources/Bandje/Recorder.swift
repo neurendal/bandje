@@ -41,6 +41,36 @@ final class RingBuffer: @unchecked Sendable {
         return true
     }
 
+    /// Producer side, realtime-safe. Writes as much as fits and drops (counts) the rest; for
+    /// mono data, where a partial block keeps no alignment to break. Returns the samples written.
+    @discardableResult
+    func writeAvailable(_ src: UnsafePointer<Float>, count: Int) -> Int {
+        let h = head.load(ordering: .relaxed)
+        let t = tail.load(ordering: .acquiring)
+        let n = min(count, capacity - (h - t))
+        if n < count { dropped.wrappingAdd(count - n, ordering: .relaxed) }
+        guard n > 0 else { return 0 }
+        let start = h % capacity
+        let first = min(n, capacity - start)
+        (storage + start).update(from: src, count: first)
+        if first < n { storage.update(from: src + first, count: n - first) }
+        head.store(h + n, ordering: .releasing)
+        return n
+    }
+
+    /// Total samples written so far. Exact on the producer side; on the consumer side every
+    /// sample below the returned value is readable (acquire).
+    var written: Int { head.load(ordering: .acquiring) }
+    /// Total samples read so far (consumer side).
+    var readCount: Int { tail.load(ordering: .relaxed) }
+
+    /// Consumer side: discards samples until `readCount == position` (never past what is written).
+    func skip(to position: Int) {
+        let t = tail.load(ordering: .relaxed)
+        let target = min(position, head.load(ordering: .acquiring))
+        if target > t { tail.store(target, ordering: .releasing) }
+    }
+
     /// Consumer side. Returns the number of samples copied.
     func read(into dst: UnsafeMutablePointer<Float>, maxCount: Int) -> Int {
         let t = tail.load(ordering: .relaxed)
@@ -155,8 +185,11 @@ final class RecorderStats: Sendable {
 ///
 /// Use from the main thread only (the device listener is delivered on the main queue).
 final class Recorder {
-    let url: URL
+    /// The `.caf` to record to; nil = live only (no file, no writer, no disk check).
+    let url: URL?
     let stats = RecorderStats()
+    /// Mono copy of the capture for live text. Always present, disabled by default.
+    let liveTap = LiveTap()
     private(set) var sampleRate: Double = 0
     private(set) var startDate: Date?
     private(set) var bufferLayout: [Int] = []
@@ -193,11 +226,17 @@ final class Recorder {
     /// Selftest only: replaces the microphone samples with this file (`--selftest-fake-mic`).
     var fakeMicURL: URL?
     private var fakeMic: FakeMic?
+    /// Selftest only (`--selftest-live`, `--selftest-live-flow`): every new capture the app makes
+    /// (live text alone, a recording) plays this file as its microphone, from its start.
+    nonisolated(unsafe) static var selftestFakeMicURL: URL?
     #endif
 
-    init(url: URL) {
+    init(url: URL?) {
         self.url = url
         scratch.initialize(repeating: 0, count: Recorder.scratchFrames * 2)
+        #if DEBUG
+        fakeMicURL = Self.selftestFakeMicURL
+        #endif
     }
 
     deinit {
@@ -211,25 +250,26 @@ final class Recorder {
     var writeError: OSStatus { writer?.writeError ?? noErr }
 
     func start() throws {
-        let dir = url.deletingLastPathComponent()
-        if let problem = Self.startProblem(freeBytes: OutputLocation.freeBytes(at: dir, enough: Self.minFreeBytesToStart)) {
+        if let url, let problem = Self.startProblem(freeBytes: OutputLocation.freeBytes(at: url.deletingLastPathComponent(),
+                                                                                        enough: Self.minFreeBytesToStart)) {
             throw RecorderError(message: problem)
         }
         do {
             try createTap()
             try createAggregate(allowNoMic: false)
             sampleRate = Self.nominalSampleRate(aggregateID) ?? 48_000
-            let writer = try FileWriter(url: url, channels: 2, inputSampleRate: sampleRate, ring: ring)
-            self.writer = writer
+            if let url {
+                writer = try FileWriter(url: url, channels: 2, inputSampleRate: sampleRate, ring: ring)
+            }
             #if DEBUG
             fakeMic = try fakeMicURL.map { try FakeMic(url: $0, sampleRate: sampleRate) }
             #endif
-            writer.start()
+            writer?.start()
             try startIO()
         } catch {
             stop()
             writer = nil
-            Self.removeUnstarted(url)
+            if let url { Self.removeUnstarted(url) }
             throw error
         }
         preventSleep()
@@ -264,7 +304,7 @@ final class Recorder {
     /// Message when the recording must stop now (selftest; the app checks the disk off the main
     /// thread every `DiskSpace.checkInterval` and calls `AutoStop.check` itself).
     func healthProblem() -> String? {
-        let free = OutputLocation.freeBytes(at: url.deletingLastPathComponent(), enough: Self.minFreeBytesWhileRecording)
+        let free = url.flatMap { OutputLocation.freeBytes(at: $0.deletingLastPathComponent(), enough: Self.minFreeBytesWhileRecording) }
         let elapsed = startDate.map { Date().timeIntervalSince($0) } ?? 0
         return AutoStop.check(writeError: writeError, freeBytes: free, elapsed: elapsed)?.message
     }
@@ -291,10 +331,10 @@ final class Recorder {
     }
 
     /// Rebuilds aggregate and IOProc with the current default input device. The tap, ring
-    /// buffer and writer keep running, so the file continues. `forceNoMic` (selftest) uses the
+    /// buffer and writer (if any) keep running, so the file continues. `forceNoMic` (selftest) uses the
     /// output device as the clock, as when no input device is left.
     func rebuild(forceNoMic: Bool = false) throws {
-        guard tapID != kAudioObjectUnknown, let writer else { return }
+        guard tapID != kAudioObjectUnknown else { return }
         micForcedOff = forceNoMic
         let started = Date()
         let oldRate = sampleRate
@@ -308,7 +348,7 @@ final class Recorder {
         do {
             try createAggregate(allowNoMic: true, forceNoMic: forceNoMic)
             sampleRate = Self.nominalSampleRate(aggregateID) ?? oldRate
-            writer.setInputSampleRate(sampleRate)
+            writer?.setInputSampleRate(sampleRate)
             try startIO()
         } catch {
             stopIO()
@@ -381,6 +421,9 @@ final class Recorder {
         let hasMic = micUID != nil
 
         let ring = self.ring
+        // Live only (no writer): nobody reads the ring, so the callback does not fill it.
+        let toFile = writer != nil
+        let liveTap = self.liveTap
         let scratch = self.scratch
         let maxFrames = Self.scratchFrames
         let stats = self.stats
@@ -413,7 +456,7 @@ final class Recorder {
                     var gap = min(Int(Double(host - resume) * ticksToSeconds * rate), maxGapFrames)
                     stats.gapFrames.wrappingAdd(gap, ordering: .relaxed)
                     scratch.update(repeating: 0, count: maxFrames * 2)
-                    while gap > 0 {
+                    while toFile, gap > 0 {
                         let n = min(gap, maxFrames)
                         ring.write(scratch, count: n * 2)
                         gap -= n
@@ -452,8 +495,12 @@ final class Recorder {
                 micPeak = fakeMic.fill(scratch, frames: frames)
             }
             #endif
-            if ring.write(scratch, count: frames * 2), stats.firstHostTime.load(ordering: .relaxed) == 0 {
+            if !toFile || ring.write(scratch, count: frames * 2), stats.firstHostTime.load(ordering: .relaxed) == 0 {
                 stats.firstHostTime.store(host, ordering: .relaxed)
+            }
+            // Live text gets a mono copy after the recording's own write; it never blocks.
+            if liveTap.isEnabled {
+                liveTap.push(stereo: scratch, frames: frames, rate: rate)
             }
             stats.lastHostTime.store(host, ordering: .relaxed)
             stats.lastFrames.store(frames, ordering: .relaxed)

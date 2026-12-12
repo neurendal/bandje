@@ -46,12 +46,13 @@ enum Prefs {
 
     /// The settings shared through `store` (design 9.1).
     static let sharedKeys: Set<String> = [
-        "shortcut.record", "shortcut.dictate", "shortcut.mark", languageKey,
+        "shortcut.record", "shortcut.dictate", "shortcut.mark", "shortcut.live", languageKey,
         "iCloudSync", "iCloudPendingNoticeShown", "micUID", "outputPath", "outputDir",
         "autoTranscribe", "detectSpeakers", "showInDock", "showWindowAtLaunch", "permissionsCheckAtLaunch",
         "closeNoticeSuppressed", "recordingNoticeShown", "helpOpened",
         "firstLaunchDate", "reviewAskedVersion", "vozLoadSeconds", "crosstalkOverlap", "crosstalkDb",
-        "showFoldersInList", "shownUpdateOtherDevices120", "iCloudRecordingsSeen",
+        "showFoldersInList", "shownUpdateOtherDevices120", "iCloudRecordingsSeen", "dictationSounds",
+        "live.textScale", "live.buttonNextToRecord",
     ]
     /// Shared keys made from a name: the player's positions (`player.positions`, `.rate`,
     /// `.lastPlayed`), the share chooser's format per action, the example template flags.

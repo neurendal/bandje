@@ -23,6 +23,11 @@ public enum FreeAllowance {
     public static let dictationSeconds: Double = 15 * 60
     /// After this much free dictation the Mac says once how much is left (owner 2026-11-12).
     public static let dictationWarnSeconds: Double = 10 * 60
+    /// Free live transcription in total, its own counter (specs/live-transcription.md 8.5,
+    /// owner 2026-12-10: 15 minutes, then Band·je Unlimited).
+    public static let liveSeconds: Double = 15 * 60
+    /// After this much free live transcription the Mac says once, quietly, how much is left.
+    public static let liveWarnSeconds: Double = 10 * 60
 }
 
 /// What this device used of the free allowance. Kept in the Keychain (survives reinstalling),
@@ -32,10 +37,22 @@ public struct FreeUsage: Codable, Equatable, Sendable {
     public var transcribed: [String] = []
     /// Seconds of dictated audio.
     public var dictationSeconds: Double = 0
+    /// Seconds of live transcription (missing in usage stored before 1.3: then 0).
+    public var liveSeconds: Double = 0
 
-    public init(transcribed: [String] = [], dictationSeconds: Double = 0) {
+    public init(transcribed: [String] = [], dictationSeconds: Double = 0, liveSeconds: Double = 0) {
         self.transcribed = transcribed
         self.dictationSeconds = dictationSeconds
+        self.liveSeconds = liveSeconds
+    }
+
+    private enum CodingKeys: String, CodingKey { case transcribed, dictationSeconds, liveSeconds }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        transcribed = try c.decode([String].self, forKey: .transcribed)
+        dictationSeconds = try c.decode(Double.self, forKey: .dictationSeconds)
+        liveSeconds = try c.decodeIfPresent(Double.self, forKey: .liveSeconds) ?? 0
     }
 }
 
@@ -106,6 +123,22 @@ public enum PurchaseRules {
     /// Whether dictation is unlocked is the caller's concern.
     public static func crossesDictationWarning(before: Double, after: Double) -> Bool {
         before < FreeAllowance.dictationWarnSeconds && after >= FreeAllowance.dictationWarnSeconds
+    }
+
+    public static func liveSecondsLeft(_ usage: FreeUsage) -> Double {
+        max(0, FreeAllowance.liveSeconds - usage.liveSeconds)
+    }
+
+    /// May live transcription start. Only Band·je Unlimited unlocks it (not Dictation). A session
+    /// that runs when the minutes run out is never cut off; only the next start is refused.
+    public static func mayStartLive(unlimited: Bool, usage: FreeUsage) -> Bool {
+        unlimited || liveSecondsLeft(usage) > 0
+    }
+
+    /// Live transcription took the used seconds from `before` to `after` past the warning point
+    /// (`FreeAllowance.liveWarnSeconds`). Usage only grows, so this is true once per device.
+    public static func crossesLiveWarning(before: Double, after: Double) -> Bool {
+        before < FreeAllowance.liveWarnSeconds && after >= FreeAllowance.liveWarnSeconds
     }
 
     /// The key of a recording: its creation date in `.bandje.json` (the same on every device and
@@ -249,7 +282,7 @@ public final class Purchases {
     public enum Override: String, Sendable {
         /// Nothing bought, nothing used: starts from an empty usage (kept in memory only).
         case free
-        /// Nothing bought, the free transcriptions and dictation minutes used up.
+        /// Nothing bought, the free transcriptions, dictation and live minutes used up.
         case used
         /// Band·je Onbeperkt bought.
         case unlimited
@@ -332,6 +365,15 @@ public final class Purchases {
         hasDictation || dictationSecondsLeft > 0
     }
 
+    public var liveSecondsLeft: Double {
+        override == .used ? 0 : PurchaseRules.liveSecondsLeft(usage)
+    }
+
+    /// May live transcription start: Band·je Unlimited only (not Dictation), or free minutes left.
+    public var mayStartLive: Bool {
+        hasUnlimited || liveSecondsLeft > 0
+    }
+
     /// Tests only.
     func setExistingCustomerForTesting(_ value: Bool) { existingCustomer = value }
 
@@ -379,6 +421,18 @@ public final class Purchases {
         usage.dictationSeconds += seconds
         save()
         return !hasDictation && PurchaseRules.crossesDictationWarning(before: before, after: usage.dictationSeconds)
+    }
+
+    /// `seconds` of live transcription were fed. Only counts: it never stops a session, also not
+    /// past the allowance. Returns true when it just used up the free minutes to the warning
+    /// point (`FreeAllowance.liveWarnSeconds`) and Unlimited is not known to be owned.
+    @discardableResult
+    public func noteLive(_ seconds: Double) -> Bool {
+        guard !knownUnlimited, seconds > 0 else { return false }
+        let before = usage.liveSeconds
+        usage.liveSeconds += seconds
+        save()
+        return !hasUnlimited && PurchaseRules.crossesLiveWarning(before: before, after: usage.liveSeconds)
     }
 
     /// Kept in the Keychain, except with an override (a DEBUG build, differently signed: its

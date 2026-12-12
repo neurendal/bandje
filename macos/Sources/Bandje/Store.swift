@@ -3,12 +3,12 @@ import BandjeKit
 import StoreKit
 import SwiftUI
 
-// Freemium (../specs/purchase.md, owner 2026-11-11): recording is always free; transcribing is free
+// Freemium (specs/purchase.md, owner 2026-11-11): recording is always free; transcribing is free
 // for `FreeAllowance.transcriptions` recordings (5, owner 2026-11-12), dictation for 15 minutes (a
 // one-time note at 10); Band·je Onbeperkt and Band·je Dicteren unlock the rest.
 // The rules and StoreKit live in BandjeKit (`Purchases`); this file holds the Mac's gates and screens.
 // The App Store build has a store (StoreKit); the notarized build (`DIRECT`) has the same screens
-// with website licenses instead (BandjeDirect: Buy… opens the checkout in the browser, Enter
+// with website licenses instead (the notarized build: Buy… opens the checkout in the browser, Enter
 // License…, no StoreKit call at all). A build from source has everything unlocked and shows none
 // of this, except a DEBUG build started with `-purchaseState free|used|unlimited|dictation|existing`
 // (selftest, screenshots; with `free`, `-freeDictationUsed <seconds>` starts with that much dictated).
@@ -197,6 +197,51 @@ enum Store {
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: tr("store.dictation.warning.see", "Bekijk…"))
         if alert.runModal() == .alertSecondButtonReturn { Paywall.show(.dictation) }
+    }
+
+    // MARK: Live transcription (spec live-transcription 8.5)
+
+    /// May live text start: Band·je Onbeperkt (not Dicteren), or free live minutes left.
+    static var mayStartLive: Bool { !isActive || purchases.mayStartLive }
+
+    /// `seconds` more of live text were fed. Only counts: a running session is never cut off.
+    /// True when it took the free live minutes past the warning point (once per device): show the
+    /// quiet notice in the live text.
+    static func noteLive(_ seconds: Double) -> Bool {
+        guard isActive else { return false }
+        return purchases.noteLive(seconds)
+    }
+
+    /// The free live minutes are used up and Onbeperkt is not owned: after a session ends, say so.
+    static var liveUsedUp: Bool {
+        isActive && !purchases.mayStartLive
+    }
+
+    /// Free live minutes left, rounded up, while they are few (at most the minutes after the warning
+    /// point) and Onbeperkt is not owned; nil otherwise (the menu bar's quiet line, the notice).
+    static var fewLiveMinutesLeft: Int? {
+        guard isActive, !purchases.hasUnlimited else { return nil }
+        let left = purchases.liveSecondsLeft
+        guard left > 0, left <= FreeAllowance.liveSeconds - FreeAllowance.liveWarnSeconds else { return nil }
+        return Int((left / 60).rounded(.up))
+    }
+
+    /// "Nog 5 gratis minuten live transcriptie" (the notice in the live text and the menu line).
+    static func liveMinutesLeftText(_ minutes: Int) -> String {
+        tr("store.live.left", "Nog %@ gratis minuten live transcriptie", "\(minutes)")
+    }
+
+    /// After a session ended with the free live minutes used up: what continues it. Calm: OK is
+    /// the default; the second button opens the Onbeperkt paywall.
+    static func showLiveUsedUp() {
+        guard liveUsedUp else { return }
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = tr("store.live.usedUp", "Je gratis minuten live transcriptie zijn op")
+        alert.informativeText = tr("store.live.usedUp.text", "Met %@ gebruik je live transcriptie zonder limiet.", name(.unlimited))
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: name(.unlimited) + "…")
+        if alert.runModal() == .alertSecondButtonReturn { Paywall.show(.transcribe) }
     }
 
     // MARK: Products
@@ -422,6 +467,7 @@ struct PaywallView: View {
         VStack(alignment: .leading, spacing: 8) {
             line("infinity", tr("paywall.line.unlimited", "Transcribeer zoveel opnames als je wilt, en dicteer zonder limiet."))
             line("checkmark.seal", tr("paywall.line.once", "Eén keer betalen, geen abonnement. Alles blijft op je Mac."))
+            line("captions.bubble", tr("paywall.line.live", "Live transcriptie zonder limiet."))
             line("recordingtape", tr("paywall.line.free", "Opnemen blijft gratis, en wat je al hebt blijft van jou."))
         }
         .frame(maxWidth: .infinity, alignment: .leading)

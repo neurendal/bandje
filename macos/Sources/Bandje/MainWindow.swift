@@ -66,6 +66,16 @@ final class Activity {
     @ObservationIgnored var setSync: (Bool) -> Bool = { _ in false }
     /// The recording's current input level (the record screen's VU meter), read every frame.
     @ObservationIgnored var level: () -> Float = { 0 }
+    /// Live text (spec live-transcription 6.2): off, started on its own, or toggled on in a recording.
+    var live: LiveMode = .off
+    /// The text shown while live is on; kept across "Neem ook op" (Stop ends it, spec 6.2a).
+    var liveText: LiveText?
+    /// Live transcribe without a recording, or the toggle inside a recording (on/off).
+    @ObservationIgnored var toggleLive: () -> Void = {}
+    /// "Neem ook op": a recording from this moment, the live text running on.
+    @ObservationIgnored var recordFromLive: () -> Void = {}
+    /// ✕: live text ends (and the view closes).
+    @ObservationIgnored var stopLive: () -> Void = {}
 }
 
 /// The Bandje window: the library on the left, the open recording on the right.
@@ -86,7 +96,7 @@ enum MainWindow {
         var tab: String?
         /// The record screen (running tape) instead of a recording, while one is being made.
         var showsRecorder = false
-        /// The library folder the list shows (../specs/folders.md 4); nil: the top.
+        /// The library folder the list shows (specs/folders.md 4); nil: the top.
         var openFolder: String? {
             // Another level: nothing of the one left behind stays picked (folders.md 10.6).
             didSet {
@@ -382,6 +392,8 @@ private struct MainView: View {
     @Environment(Activity.self) private var activity
     @Environment(PlayerModel.self) private var player
     @State private var query = ""
+    /// "Knop voor live transcriptie naast opnemen" (spec live-transcription 6.2a).
+    @AppStorage(LivePolicy.buttonKey, store: Prefs.store) private var liveButton = false
 
     var body: some View {
         if activity.showsWelcome {
@@ -400,9 +412,12 @@ private struct MainView: View {
 
     /// The recording the detail shows (not the record screen).
     private var detail: Recording? {
-        guard !(activity.isRecording && selection.showsRecorder), let folder = selection.folder else { return nil }
+        guard !(activity.isRecording && selection.showsRecorder), !showsLiveScreen, let folder = selection.folder else { return nil }
         return library.recordings.first { $0.folder == folder }
     }
+
+    /// Live text on its own, no recording: the live screen takes the detail (spec live-transcription 6.2).
+    private var showsLiveScreen: Bool { activity.live == .alone && !activity.isRecording && activity.liveText != nil }
 
     /// Space: the open recording (it starts when it isn't playing yet), else whatever plays.
     private func togglePlay() {
@@ -416,6 +431,32 @@ private struct MainView: View {
     private func showRecorder() {
         selection.folder = nil
         selection.showsRecorder = true
+    }
+
+    /// The record button, centred; with the setting on, the live button right of it and an equal
+    /// empty slot left of it (spec live-transcription 6.2a).
+    private var sidebarButtons: some View {
+        HStack(spacing: 16) {
+            if liveButton { Color.clear.frame(width: SidebarLiveButton.size, height: SidebarLiveButton.size) }
+            // As on the iPhone and iPad: while recording, the button shows the record screen.
+            RecordButton(isRecording: activity.isRecording) {
+                switch LivePolicy.recordButtonAction(live: activity.live, isRecording: activity.isRecording) {
+                case .stopRecording: showRecorder()
+                case .recordFromLive: activity.recordFromLive()
+                case .startRecording:
+                    // With a folder open, the new recording goes into it (folders.md 10.4).
+                    // Only a folder that still exists (never bring back one deleted elsewhere).
+                    activity.toggleRecording(MainWindow.Selection.stillOpen(selection.openFolder, among: library.folders.map(\.name)))
+                }
+            }
+            if liveButton {
+                SidebarLiveButton(on: activity.live != .off) {
+                    activity.toggleLive()
+                    // In a recording the live text is on the record screen.
+                    if activity.isRecording { showRecorder() }
+                }
+            }
+        }
     }
 
     private var splitView: some View {
@@ -450,20 +491,18 @@ private struct MainView: View {
                 .clipped()
                 .animation(.smooth(duration: 0.3), value: selection.levelID)
                 // Recording makes a new recording, so it lives with the list, not with the open one.
-                // As on the iPhone and iPad: while recording, the button shows the record screen.
-                RecordButton(isRecording: activity.isRecording) {
-                    // With a folder open, the new recording goes into it (folders.md 10.4).
-                    // Only a folder that still exists (never bring back one deleted elsewhere).
-                    if activity.isRecording { showRecorder() } else {
-                        activity.toggleRecording(MainWindow.Selection.stillOpen(selection.openFolder, among: library.folders.map(\.name)))
-                    }
+                // Hidden while the live screen is open: one record button on screen (spec 6.2a).
+                if LivePolicy.showsSidebarButtons(live: activity.live, isRecording: activity.isRecording) {
+                    sidebarButtons
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity)
                 }
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity)
             }
             .navigationSplitViewColumnWidth(min: 260, ideal: 320)
         } detail: {
-            if activity.isRecording, selection.showsRecorder {
+            if showsLiveScreen, let text = activity.liveText {
+                LiveScreen(text: text)
+            } else if activity.isRecording, selection.showsRecorder {
                 RecordScreen()
             } else if let recording = detail {
                 RecordingView(recording: recording, nameSpeakers: $selection.nameSpeakers, openTab: $selection.tab,
@@ -757,6 +796,8 @@ private struct WelcomeView: View {
                 // Without automatic pasting (optional) the user pastes: say so here (owner, 2026-11-17).
                 shortcut(Shortcut.dictate.display, paste ? tr("welcome.dictate", "Dicteren: praat, en de tekst komt waar je cursor staat.")
                                                          : tr("welcome.dictate.clipboard", "Dicteren: praat, en je tekst staat op het klembord. Plak hem met ⌘V waar je cursor staat."))
+                Divider()
+                shortcut(Shortcut.live.display, tr("welcome.live", "Live transcriptie: wat er gezegd wordt, groot in beeld terwijl het gezegd wordt. Er wordt niets bewaard."))
             } footer: {
                 tr("welcome.shortcuts.change", "Aan te passen in Instellingen.")
             }
@@ -1083,35 +1124,68 @@ private struct RecordButton: View {
     }
 }
 
+/// The live button right of the sidebar's record button (setting "Knop voor live transcriptie naast
+/// opnemen"): smaller, in the record button's style; on (live text in a recording), a red disc.
+private struct SidebarLiveButton: View {
+    static let size: CGFloat = 44
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let title = on ? tr("menu.live.hide", "Verberg live tekst") : tr("menu.live", "Live transcriptie")
+        Button(action: action) {
+            Image(systemName: "captions.bubble")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(on ? Color.white : Color(hex: 0xD2442A))
+                .frame(width: Self.size, height: Self.size)
+                .background(Circle().fill(on ? Color(hex: 0xD2442A) : Color(nsColor: .textBackgroundColor)))
+                .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+        }
+        .buttonStyle(.plain)
+        .contentShape(Circle())
+        .help(title + "  " + Shortcut.live.display)
+        .accessibilityLabel(Text(title))
+    }
+}
+
 /// The record screen in the window (the iPhone's): the tape running with the VU meter and the
-/// name on the sticker, the time, and Stop.
+/// name on the sticker, the time, and Stop. With live text on (the toggle right of Stop) the text
+/// covers the tape, the clock and the marker count; the clock moves small to the top right
+/// (spec live-transcription 6.2).
 private struct RecordScreen: View {
     @Environment(Activity.self) private var activity
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    private var liveText: LiveText? { activity.live != .off ? activity.liveText : nil }
+    /// The recording was made from live text on its own ("Neem ook op"): the live screen goes on,
+    /// with the cassette small on top and flag and Stop below (spec 6.2a).
+    private var fromLive: Bool { activity.live == .alone }
 
     var body: some View {
         VStack(spacing: 28) {
-            Spacer(minLength: 0)
-            TimelineView(.animation) { context in
-                let elapsed = activity.recordingStarted.map { context.date.timeIntervalSince($0) } ?? 0
-                VStack(spacing: 28) {
-                    // The latest peak, scaled to the meter's speech range (Reels.meter).
-                    CassetteView(state: CassetteState(mode: .recording, position: elapsed, level: activity.level() * 0.3,
-                                                      title: activity.recordingTitle ?? ""))
-                        .frame(maxWidth: 420)
-                        .padding(.horizontal, 24)
-                    Text(clock(elapsed))
-                        .font(.system(size: 64, weight: .light, design: .rounded))
-                        .monospacedDigit()
+            if let liveText, fromLive {
+                VStack(spacing: 0) {
+                    smallTape
+                    LiveTextView(model: liveText)
+                        .overlay(alignment: .topTrailing) {
+                            if hovering { LiveTextSizeMenu().padding(.horizontal, 16).padding(.top, 12) }
+                        }
                 }
+                .onHover { hovering = $0 }
+            } else if let liveText {
+                LiveTextView(model: liveText)
+                    .overlay(alignment: .topTrailing) {
+                        HStack(spacing: 12) {
+                            if hovering { LiveTextSizeMenu() }
+                            smallClock
+                        }
+                        .padding(.horizontal, 16).padding(.top, 12)
+                    }
+                    .onHover { hovering = $0 }
+            } else {
+                tape
             }
-            // How many flags (Markeer dit moment); the line keeps its place so nothing jumps.
-            Text(Self.markerCount(activity.recordingMarkers))
-                .font(.callout)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .opacity(activity.recordingMarkers > 0 ? 1 : 0)
-                .accessibilityHidden(activity.recordingMarkers == 0)
-            Spacer(minLength: 0)
             HStack(spacing: 32) {
                 Button {
                     activity.mark()
@@ -1137,16 +1211,164 @@ private struct RecordScreen: View {
                 .buttonStyle(.plain)
                 .help(tr("menu.record.stop", "Stop opname") + "  " + Shortcut.record.display)
                 .accessibilityLabel(Text(tr("menu.record.stop", "Stop opname")))
-                // As wide as the flag, so Stop stays in the middle.
-                Color.clear.frame(width: 52, height: 52).accessibilityHidden(true)
+                // Live text on or off; as wide as the flag, so Stop stays in the middle. Not on the
+                // live screen's recording (owner, 6.2a): an empty slot there.
+                if fromLive {
+                    Color.clear.frame(width: 52, height: 52)
+                } else {
+                    LiveToggle(on: liveText != nil) { activity.toggleLive() }
+                }
             }
             .padding(.bottom, 32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // With live text the whole screen has its plain white or black (spec 6.1).
+        .background(liveText == nil ? Color.clear : (scheme == .dark ? Color.black : Color.white))
+    }
+
+    private var tape: some View {
+        VStack(spacing: 28) {
+            Spacer(minLength: 0)
+            TimelineView(.animation) { context in
+                let elapsed = activity.recordingStarted.map { context.date.timeIntervalSince($0) } ?? 0
+                VStack(spacing: 28) {
+                    // The latest peak, scaled to the meter's speech range (Reels.meter).
+                    CassetteView(state: CassetteState(mode: .recording, position: elapsed, level: activity.level() * 0.3,
+                                                      title: activity.recordingTitle ?? ""))
+                        .frame(maxWidth: 420)
+                        .padding(.horizontal, 24)
+                    Text(clock(elapsed))
+                        .font(.system(size: 64, weight: .light, design: .rounded))
+                        .monospacedDigit()
+                }
+            }
+            // How many flags (Markeer dit moment); the line keeps its place so nothing jumps.
+            Text(Self.markerCount(activity.recordingMarkers))
+                .font(.callout)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .opacity(activity.recordingMarkers > 0 ? 1 : 0)
+                .accessibilityHidden(activity.recordingMarkers == 0)
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// The recorder's cassette, small, with the clock and the marker count beside it: the top of the
+    /// live screen while it records (spec 6.2a).
+    private var smallTape: some View {
+        TimelineView(.animation) { context in
+            let elapsed = activity.recordingStarted.map { context.date.timeIntervalSince($0) } ?? 0
+            HStack(spacing: 20) {
+                CassetteView(state: CassetteState(mode: .recording, position: elapsed, level: activity.level() * 0.3,
+                                                  title: activity.recordingTitle ?? ""))
+                    .frame(width: 150)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(clock(elapsed))
+                        .font(.system(size: 34, weight: .light, design: .rounded))
+                        .monospacedDigit()
+                    Text(Self.markerCount(activity.recordingMarkers))
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .opacity(activity.recordingMarkers > 0 ? 1 : 0)
+                        .accessibilityHidden(activity.recordingMarkers == 0)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 20)
+            .padding(.bottom, 4)
+        }
+    }
+
+    /// "● 12:04": the recording's time, small, over the live text.
+    private var smallClock: some View {
+        TimelineView(.periodic(from: activity.recordingStarted ?? .now, by: 1)) { context in
+            HStack(spacing: 6) {
+                Circle().fill(Color(hex: 0xD2442A)).frame(width: 8, height: 8)
+                Text(clock(activity.recordingStarted.map { context.date.timeIntervalSince($0) } ?? 0))
+                    .monospacedDigit()
+            }
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text(tr("window.recordingNow", "Neemt op · %@",
+                                        clock(activity.recordingStarted.map { context.date.timeIntervalSince($0) } ?? 0))))
+        }
     }
 
     static func markerCount(_ n: Int) -> String {
         n == 1 ? tr("record.markers.one", "1 markering") : tr("window.markers", "%@ markeringen", "\(n)")
+    }
+}
+
+/// Live text on its own, without a recording (spec live-transcription 6.2): the text, and at the
+/// bottom ✕ (stop live text) and ⏺ "Neem ook op" (a recording from now on), ⏺ in the middle. No
+/// live text toggle here (owner, spec 6.2a).
+private struct LiveScreen: View {
+    let text: LiveText
+    @Environment(Activity.self) private var activity
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 28) {
+            LiveTextView(model: text)
+                .overlay(alignment: .topTrailing) {
+                    LiveTextSizeMenu().padding(.horizontal, 16).padding(.top, 12)
+                }
+            HStack(spacing: 32) {
+                Button {
+                    activity.stopLive()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 52, height: 52)
+                        .background(Circle().fill(.quaternary))
+                }
+                .buttonStyle(.plain)
+                .help(tr("live.stop", "Stop live tekst"))
+                .accessibilityLabel(Text(tr("live.stop", "Stop live tekst")))
+                Button {
+                    activity.recordFromLive()
+                } label: {
+                    ZStack {
+                        Circle().fill(Color(nsColor: .textBackgroundColor))
+                        RecordMark()
+                    }
+                    .frame(width: 72, height: 72)
+                    .shadow(color: .black.opacity(0.15), radius: 5, y: 2)
+                }
+                .buttonStyle(.plain)
+                .contentShape(Circle())
+                .help(tr("live.recordToo", "Neem ook op") + "  " + Shortcut.record.display)
+                .accessibilityLabel(Text(tr("live.recordToo", "Neem ook op")))
+                Color.clear.frame(width: 52, height: 52) // as wide as ✕: ⏺ stays in the middle
+            }
+            .padding(.bottom, 32)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(scheme == .dark ? Color.black : Color.white)
+    }
+}
+
+/// The live text toggle right of Stop (or ⏺): captions in the flag's style; on, a red disc with
+/// a white symbol.
+private struct LiveToggle: View {
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let title = on ? tr("menu.live.hide", "Verberg live tekst") : tr("menu.live.show", "Toon live tekst")
+        Button(action: action) {
+            Image(systemName: "captions.bubble")
+                .font(.title2)
+                .foregroundStyle(on ? Color.white : Color(hex: 0xD2442A))
+                .frame(width: 52, height: 52)
+                .background(Circle().fill(on ? AnyShapeStyle(Color(hex: 0xD2442A)) : AnyShapeStyle(.quaternary)))
+        }
+        .buttonStyle(.plain)
+        .help(title + "  " + Shortcut.live.display)
+        .accessibilityLabel(Text(title))
     }
 }
 
@@ -1175,7 +1397,7 @@ private struct RecordingNowRow: View {
 
 /// The library: recordings per day with a mini cassette, the time, length and the transcript's start.
 /// Sync on but iCloud not reachable, and the list empty: where "Nog geen opnames" would be
-/// (../specs/icloud-sync.md, "iCloud niet bereikbaar"). Nothing was deleted, and it says so.
+/// (specs/icloud-sync.md, "iCloud niet bereikbaar"). Nothing was deleted, and it says so.
 private struct ICloudUnreachableNotice: View {
     var body: some View {
         ContentUnavailableView {
@@ -1220,7 +1442,7 @@ private struct LibraryList: View {
     let level: String?
     @Binding var selection: URL?
     @Binding var showsRecorder: Bool
-    /// The library folder shown; nil: the top (../specs/folders.md 4).
+    /// The library folder shown; nil: the top (specs/folders.md 4).
     @Binding var openFolder: String?
     let query: String
     @Environment(Library.self) private var library
@@ -1328,6 +1550,9 @@ private struct LibraryList: View {
                     .padding(.horizontal)
             }
         }
+        #if DEBUG
+        .modifier(SnapshotPlainColors())
+        #endif
         // ↑ and ↓ move the selection, as in a normal list.
         .focusable()
         .focusEffectDisabled()
@@ -1446,7 +1671,7 @@ private struct LibraryList: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(recording.title).font(.headline).lineLimit(1)
-                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .foregroundStyle(selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
                 HStack {
                     // The full date, then the length in words (as on the iPhone): "6 nov 2026, 17:52 · 47 min".
                     Text(verbatim: "\(recording.date.formatted(Date.FormatStyle.dateTime.day().month(.abbreviated).year().hour().minute().locale(TranscriptWriter.appLocale)))  ·  \(spokenDuration(recording.duration))")
@@ -1481,3 +1706,20 @@ private struct LibraryList: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+#if DEBUG
+/// `--selftest-snapshot … --appearance dark`: the list in plain (not vibrant) label colours. A window
+/// drawn into a bitmap loses the blending of vibrant sidebar text, which then came out black on the
+/// dark sidebar.
+private struct SnapshotPlainColors: ViewModifier {
+    static let on = CommandLine.arguments.contains("--selftest-snapshot") && CommandLine.arguments.contains("dark")
+    func body(content: Content) -> some View {
+        if Self.on {
+            content.foregroundStyle(Color(nsColor: .labelColor), Color(nsColor: .secondaryLabelColor),
+                                    Color(nsColor: .tertiaryLabelColor))
+        } else {
+            content
+        }
+    }
+}
+#endif

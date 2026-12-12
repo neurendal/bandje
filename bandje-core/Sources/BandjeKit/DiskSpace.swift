@@ -3,7 +3,7 @@ import Foundation
 
 /// Free space for recording (owner, 2026-11-09, after a tester's iPhone filled up): a recording
 /// does not start, and a running one stops and is kept, when the disk gets this low. The same
-/// limit on the Mac and the iPhone; the Watch has its own (200 MB, bandje-ios/docs/watch.md).
+/// limit on the Mac and the iPhone; the Watch has its own (200 MB, ios/docs/watch.md).
 public enum DiskSpace {
     /// Below this, recording stops (and does not start): iOS and macOS need room themselves, and
     /// the app needs room to finish the recording (conversion, metadata).

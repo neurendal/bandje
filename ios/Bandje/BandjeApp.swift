@@ -9,6 +9,7 @@ struct BandjeApp: App {
     @State private var player = Playback.player
     @State private var transcriptions = Transcriptions.shared
     @State private var summaries = SummaryJobs.shared
+    @State private var live = LiveTranscription.shared
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -27,7 +28,7 @@ struct BandjeApp: App {
         // is owned. Never shows anything at launch.
         Purchases.shared.start(override: Self.purchaseOverride, source: Self.purchaseSource)
         #if LICENSE
-        // The website license (private build, Licensing/): unlocks from the Keychain, no UI at launch.
+        // The website license (private build): unlocks from the Keychain, no UI at launch.
         LicenseController.shared.start()
         #endif
         // The audio session, Now Playing and the lock screen commands (specs/player.md).
@@ -85,12 +86,15 @@ struct BandjeApp: App {
                 .environment(player)
                 .environment(transcriptions)
                 .environment(summaries)
+                .environment(live)
                 #if LICENSE
                 .licenseHandover()
                 #endif
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { Playback.player.saveNow() }  // P15
+            // Live text pauses in the background and picks up from new audio in front (live-transcription 6.3).
+            if phase != .inactive { live.scenePhaseChanged(toBackground: phase == .background) }
             if phase == .active {
                 // A purchase on another device, a refund, or the existing-customer check that could
                 // not be read at launch (offline).

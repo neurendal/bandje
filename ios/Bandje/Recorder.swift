@@ -7,6 +7,16 @@ import Observation
 import Synchronization
 import UIKit
 
+/// Whether the recording's sink writes to the file: off while a pause keeps the microphone for
+/// live text (the capture runs on, the file does not grow, so the clock stays put).
+final class WriteGate: Sendable {
+    private let open = Atomic<Bool>(true)
+    var isOpen: Bool {
+        get { open.load(ordering: .relaxed) }
+        set { open.store(newValue, ordering: .relaxed) }
+    }
+}
+
 /// `CustomLocalizedStringResourceConvertible`: an intent (Siri, the Action button, the Control)
 /// that throws it shows this message instead of a generic error.
 struct RecorderError: LocalizedError, CustomLocalizedStringResourceConvertible {
@@ -74,6 +84,26 @@ final class Recorder {
 
     var isActive: Bool { state == .recording || state == .paused }
     var title: String { folder?.lastPathComponent ?? "" }
+    /// A mono copy of the microphone for live text (`LiveTranscription`), filled after the
+    /// recording's own write; off unless a live feed runs on it. Never delays the recording.
+    let liveTap = LiveTap()
+    /// Pause keeps the microphone running (only the file stops) while live text shows; set by
+    /// `LiveTranscription`. Changing it during a pause takes or gives back the microphone.
+    var keepsMicWhilePaused = false {
+        didSet {
+            guard keepsMicWhilePaused != oldValue, state == .paused, !pausedByInterruption, !interruptionNotice,
+                  let source else { return }
+            if keepsMicWhilePaused, sourcePaused {
+                if (try? source.resume()) != nil { sourcePaused = false }
+            } else if !keepsMicWhilePaused, !sourcePaused {
+                source.pause()
+                sourcePaused = true
+            }
+        }
+    }
+    private let writing = WriteGate()
+    /// The capture itself is paused (not only the file).
+    private var sourcePaused = false
 
     private var writer: CAFWriter?
     private var source: (any CaptureSource)?
@@ -149,7 +179,13 @@ final class Recorder {
         let writer: CAFWriter
         do {
             writer = try CAFWriter(url: caf)
-            try source.start(sink: { [writer] samples, rate in writer.append(samples, rate: rate) },
+            // The recording first; then live text's copy, which never blocks (spec live-transcription 8.1).
+            writing.isOpen = true
+            sourcePaused = false
+            try source.start(sink: { [writer, liveTap, writing] samples, rate in
+                                 if writing.isOpen { writer.append(samples, rate: rate) }
+                                 liveTap.push(samples, rate: rate)
+                             },
                              onEnd: { [weak self] in Task { @MainActor in _ = await self?.stop() } })
         } catch {
             LiveRecording.shared.cancelBegin()
@@ -237,9 +273,17 @@ final class Recorder {
         }
     }
 
-    func pause() {
+    func pause() { pause(keepingMic: keepsMicWhilePaused) }
+
+    /// `keepingMic`: only the file stops, the capture runs on for live text. An interruption or
+    /// a lost input always pauses the capture.
+    private func pause(keepingMic: Bool) {
         guard state == .recording else { return }
-        source?.pause()
+        writing.isOpen = false
+        if !keepingMic {
+            source?.pause()
+            sourcePaused = true
+        }
         tick()
         state = .paused
         level = 0
@@ -251,7 +295,8 @@ final class Recorder {
         guard state == .paused else { return }
         resumeWhenActive = false
         do {
-            try source?.resume()
+            if sourcePaused { try source?.resume() }
+            sourcePaused = false
             resumed()
         } catch {
             // Usually another app (a call) still holds the microphone.
@@ -277,6 +322,7 @@ final class Recorder {
 
     /// Recording again after a pause (by the user or an interruption).
     private func resumed() {
+        writing.isOpen = true
         state = .recording
         pausedByInterruption = false
         interruptionNotice = false
@@ -290,7 +336,7 @@ final class Recorder {
     private func inputLost() {
         guard state == .recording else { return }
         log("input-lost")
-        pause()
+        pause(keepingMic: false)
         interruptionNotice = true
     }
 
@@ -298,7 +344,8 @@ final class Recorder {
     private func resumeAfterInterruption() {
         guard state == .paused, let source else { return }
         do {
-            try source.resume()
+            if sourcePaused { try source.resume() }
+            sourcePaused = false
             resumed()
         } catch {
             log("resume-deferred")
@@ -419,9 +466,14 @@ final class Recorder {
     private func interruption(_ type: AVAudioSession.InterruptionType?, shouldResume: Bool) {
         switch type {
         case .began:
+            // Paused by the user with the microphone kept for live text: iOS takes it now.
+            if state == .paused, !sourcePaused {
+                source?.pause()
+                sourcePaused = true
+            }
             guard state == .recording else { return }
             log("interruption-began")
-            pause()
+            pause(keepingMic: false)
             pausedByInterruption = true
         case .ended:
             guard pausedByInterruption else { return }
@@ -719,7 +771,7 @@ enum AudioExport {
     /// length and colour, in the background: sharing then hands over the file right away, and Files,
     /// Finder and music apps show the cover too. Passthrough (the audio is not re-encoded), written
     /// next to the file and swapped in. Other formats are left as they are.
-    /// Only when `CoverPolicy.plan` says so (../specs/icloud-sync.md, owner 2026-11-10): for a change
+    /// Only when `CoverPolicy.plan` says so (specs/icloud-sync.md, owner 2026-11-10): for a change
     /// made on this device (`own`: its rename or colour), or for a recording that never had a cover;
     /// never as a reaction to a rename or colour from the Mac (the Mac writes that cover), and only
     /// while `.bandje.json` and the audio are the newest versions here. Own change with the audio

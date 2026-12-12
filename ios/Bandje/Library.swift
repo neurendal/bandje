@@ -193,7 +193,7 @@ struct Recording: Identifiable, Hashable, Sendable {
     /// in iCloud: it downloads when it is played or transcribed (docs/icloud-sync.md).
     var audioIsLocal = true
     /// The library folder this recording is in (`<root>/<folderName>/<title>/`), nil at the top
-    /// level (../specs/folders.md).
+    /// level (specs/folders.md).
     var folderName: String? = nil
     var id: URL { folder }
 
@@ -603,7 +603,7 @@ enum Storage {
         return Double(file.length) / file.fileFormat.sampleRate
     }
 
-    /// A recording's length (as on the Mac, ../specs/icloud-sync.md): the audio's own when it is on
+    /// A recording's length (as on the Mac, specs/icloud-sync.md): the audio's own when it is on
     /// this device (`local`; opening audio still in iCloud would download it), else `duration` in
     /// `.bandje.json`, else the transcript's, else 0. The audio comes first, so the `RecordingID` of
     /// a local recording (saved positions) stays what it was.
@@ -640,7 +640,7 @@ enum Storage {
 
     /// `publish` with the iCloud folder and the move given (tests). A recording in a library
     /// folder goes to the folder of the same name in iCloud, made there (with its colour) when
-    /// missing (../specs/folders.md).
+    /// missing (specs/folders.md).
     static func publish(_ folder: URL, cloud: URL?, move: (URL, URL) throws -> Void) -> URL {
         guard let cloud else { return folder }
         let parent = folder.deletingLastPathComponent()
@@ -666,7 +666,7 @@ enum Storage {
         }
     }
 
-    // MARK: Library folders (../specs/folders.md)
+    // MARK: Library folders (specs/folders.md)
 
     /// A safe folder name that no root uses yet (not by a folder, not by a recording): `name`,
     /// `name 2`… Folders merge by name across roots, so a new one must be new everywhere.
@@ -938,7 +938,7 @@ final class Library {
     static let shared = Library()
 
     private(set) var recordings: [Recording] = []
-    /// The library folders (../specs/folders.md), A–Z, merged by name across Documents and iCloud.
+    /// The library folders (specs/folders.md), A–Z, merged by name across Documents and iCloud.
     private(set) var folders: [LibraryFolder] = []
     /// Transcript text per recording folder, for search.
     private(set) var searchTexts: [URL: String] = [:]
@@ -1059,7 +1059,7 @@ final class Library {
 
     /// Covers in the `.m4a`s, one at a time so the interface stays smooth (`AudioExport.embedCover`):
     /// a new one after a rename or colour made on this device (`ownChanges`), and one for a recording
-    /// that never had one. A rename or colour from the Mac gets its cover there (../specs/icloud-sync.md).
+    /// that never had one. A rename or colour from the Mac gets its cover there (specs/icloud-sync.md).
     /// Asked again while busy (a rename and then a new colour right after it): another round follows
     /// with the current list, so the newest title and colour always get their cover.
     private func makeCovers() {
@@ -1273,7 +1273,7 @@ final class Library {
         await refresh(except: Recorder.shared.folder)
     }
 
-    // MARK: Library folders (../specs/folders.md)
+    // MARK: Library folders (specs/folders.md)
 
     /// The ticked recordings again after the list changed: by folder, as they are now (a transcript
     /// or summary that came in makes a new value), without the ones that are gone.
@@ -1549,7 +1549,7 @@ final class CloudSync {
 
     /// Moves every finished recording in `local` to `cloud` (`publishPlan`), folders included: a
     /// folder is made in iCloud with its colour, and the folder here goes once it holds no
-    /// recording any more (../specs/folders.md).
+    /// recording any more (specs/folders.md).
     nonisolated static func publishAll(from local: URL, to cloud: URL, skip: Set<URL>, move: (URL, URL) throws -> Void) {
         for (recording, _) in Storage.allRecordingFolders(in: local)
         where !skip.contains(recording.standardizedFileURL) && Storage.audioFile(in: recording) != nil {

@@ -83,12 +83,26 @@ Du kannst den Kurzbefehl auf zwei Arten nutzen:
 - **Tippen** auf ⌃⌥⌘D: Band·je hört zu, bis du Return oder noch einmal ⌃⌥⌘D drückst. Das Return selbst geht nicht an die App.
 - **Halten** von ⌃⌥⌘D: Band·je hört zu, solange du die Tasten hältst, und legt den Text in die Zwischenablage, wenn du loslässt.
 
-Mit Esc brichst du ab. Das Symbol in der Menüleiste wird orange, solange Band·je zuhört, mit der Zeit daneben. Ein Diktat kann bis zu fünf Minuten dauern; in den letzten 30 Sekunden blinkt die Zeit.
+Mit Esc brichst du ab. Das Symbol in der Menüleiste wird orange, solange Band·je zuhört, mit der Zeit daneben. Ein Diktat kann bis zu fünf Minuten dauern; in den letzten 30 Sekunden blinkt die Zeit. Du möchtest es hören? Schalte **Ton beim Starten und Stoppen** in [Einstellungen](#settings) › Ton ein: ein kurzer Ton, wenn Band·je zuzuhören beginnt und wenn es aufhört (nicht beim Abbrechen).
 
 ### Einfügen
 Nach dem Diktieren liegt der Text in der Zwischenablage, und neben der Kassette steht kurz ⌘V. Drücke ⌘V, um ihn dort einzufügen, wo dein Cursor steht. Der Text bleibt in der Zwischenablage, bis du etwas anderes kopierst, du kannst ihn also auch später oder an mehreren Stellen einfügen.
 
 Nichts, was du diktierst, wird gespeichert.
+
+## Live-Transkription {#live}
+Sieh groß, was gesagt wird, während es gesagt wird.
+
+Die Live-Transkription zeigt die Worte als große Schrift auf dem Bildschirm, während jemand spricht: eine Hilfe für schwerhörige und gehörlose Menschen und für alle, die mitlesen möchten. Es passiert auf deinem Mac, wie alles in Band·je.
+
+- Starte sie mit **Live-Transkription** im Menüleistenmenü, unter Aufnehmen, oder drücke ⌃⌥⌘L. Das Kürzel kannst du in den [Einstellungen](#settings) › Tastenkürzel ändern. Lieber eine Taste? Schalte in den Einstellungen **Taste für Live-Transkription neben Aufnahme** ein: eine kleinere Taste rechts neben der Aufnahmetaste im Fenster.
+- **Nichts wird gespeichert.** Ohne Aufnahme ist der Text weg, wenn du die Ansicht mit ✕ schließt. Gespeichert wird nur eine Aufnahme, die du startest; sie bekommt nach Stopp die übliche Transkription.
+- **Auch aufnehmen** (die rote Taste) startet eine Aufnahme, während der Live-Text bleibt. Beim Aufnehmen stehen Kassette und Uhr oben. **Stopp** beendet Aufnahme und Live-Text.
+- Während einer Aufnahme kannst du den Text auch einblenden: Klicke auf die Sprechblase neben Stopp (oder **Live-Text zeigen** im Menü) und blende ihn mit derselben Taste wieder aus.
+- **Textgröße** (aA) macht den Text kleiner oder größer.
+- Es gibt keine Sprachauswahl: Band·je erkennt die Sprache selbst. Es kennt 25 Sprachen; bei jeder anderen Sprache ist der Text Unsinn.
+- Die Diktiertöne in den [Einstellungen](#settings) › Ton erklingen auch beim Start und Ende des Live-Texts.
+- **Kostenlos:** insgesamt 15 Minuten pro Gerät; nur die Zeit zählt, in der Band·je Ton hört (Sprache, aber auch Rauschen oder Musik), Stille nicht. Bei 5 verbleibenden Minuten sagt Band·je es, und sind sie aufgebraucht, erscheint nach der Sitzung eine Meldung. Band·je Unbegrenzt ([Band·je Unbegrenzt](#purchases)) hat kein Limit. Es braucht die Sprachmodelle, wie das Transkribieren.
 
 ## Zusammenfassungen {#summaries}
 Band·je kann ein Gespräch in einer Form deiner Wahl zusammenfassen, mit Apple Intelligence auf deinem Mac.
@@ -189,11 +203,12 @@ Band·je ist kostenlos. Aufnehmen ist immer kostenlos und nie begrenzt.
 
 - **Transkribieren** ist für deine ersten 5 Aufnahmen kostenlos. Eine Aufnahme zählt einmal, wenn ihre erste Transkription fertig ist; sie erneut zu transkribieren ist kostenlos.
 - **Diktieren** ist für insgesamt 15 Minuten diktiertes Audio kostenlos. Ein Diktat, das läuft, wenn die Minuten aufgebraucht sind, endet ganz normal. Nach 10 Minuten sagt Band·je einmal, wie viele kostenlose Minuten noch übrig sind; das Menü in der Menüleiste zeigt es auch.
+- **[Live-Transkription](#live)** ist für insgesamt 15 Minuten kostenlos. Nur die Zeit zählt, in der Band·je Ton hört, Stille nicht. Eine Sitzung, die läuft, wenn die Minuten aufgebraucht sind, läuft bis zum Ende weiter.
 - Was du schon hast, bleibt deins: Transkripte, Zusammenfassungen, Teilen und Exportieren werden nie gesperrt. Zusammenfassungen sind bei jedem Transkript kostenlos.
 
 Zwei Käufe, jeweils einmal bezahlt, kein Abo:
 
-- **Band·je Unbegrenzt**: Transkribieren und Diktieren ohne Limit.
+- **Band·je Unbegrenzt**: Transkribieren, Diktieren und Live-Transkription ohne Limit.
 - **Band·je Diktieren**: Diktieren ohne Limit.
 
 Kaufe sie unter **Einstellungen … › Käufe** oder wähle **Band·je Unbegrenzt kaufen …** im Menü Band·je, solange das Fenster offen ist. Sind die kostenlosen Transkriptionen verbraucht, zeigt **Transkribieren** zuerst Band·je Unbegrenzt; eine automatische Transkription startet dann nicht, und die Aufnahme sagt das.

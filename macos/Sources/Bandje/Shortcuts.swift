@@ -13,6 +13,8 @@ struct Shortcut: Equatable {
     static let defaultDictate = Shortcut(keyCode: kVK_ANSI_D, modifiers: Hotkey.controlOptionCommand)
     /// Markeer dit moment while recording (specs/markers.md 8).
     static let defaultMark = Shortcut(keyCode: kVK_ANSI_M, modifiers: Hotkey.controlOptionCommand)
+    /// Live transcribe (spec live-transcription 6.2; owner, 2026-12-10).
+    static let defaultLive = Shortcut(keyCode: kVK_ANSI_L, modifiers: Hotkey.controlOptionCommand)
 
     static var record: Shortcut {
         get { load("shortcut.record") ?? defaultRecord }
@@ -25,6 +27,10 @@ struct Shortcut: Equatable {
     static var mark: Shortcut {
         get { load("shortcut.mark") ?? defaultMark }
         set { save(newValue, "shortcut.mark") }
+    }
+    static var live: Shortcut {
+        get { load("shortcut.live") ?? defaultLive }
+        set { save(newValue, "shortcut.live") }
     }
 
     private static func load(_ key: String) -> Shortcut? {
@@ -167,7 +173,7 @@ enum SettingsWindow {
     /// `apply` registers the shortcuts and returns an error text when that fails (taken by another
     /// app; Markeren is only tried, it is registered while recording); `chooseFolder(reset)` returns true when the folder changed; `restart` relaunches Bandje.
     /// `tab`: the tab to show (0…6, in the order above; the selftest's screenshots).
-    static func show(apply: @escaping (_ record: Shortcut, _ dictate: Shortcut, _ mark: Shortcut) -> String?,
+    static func show(apply: @escaping (_ record: Shortcut, _ dictate: Shortcut, _ mark: Shortcut, _ live: Shortcut) -> String?,
                      chooseFolder: @escaping (_ reset: Bool) -> Bool,
                      restart: @escaping () -> Void,
                      setSync: @escaping (Bool) -> Bool = { _ in false },
@@ -290,6 +296,7 @@ private struct GeneralSettings: View {
     @State private var loginError: String?
     @State private var language = AppLanguage.chosen ?? ""
     @State private var languageChanged = false
+    @AppStorage(LivePolicy.buttonKey, store: Prefs.store) private var liveButton = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -312,6 +319,12 @@ private struct GeneralSettings: View {
                             refresh()
                         }))
                     }
+                }
+            }
+            SettingsCard(title: tr("settings.live", "Live transcriptie")) {
+                SettingsRow(label: tr("settings.live.button", "Knop voor live transcriptie naast opnemen"),
+                            note: tr("settings.live.button.note", "Een kleinere knop rechts van de opnameknop in het venster.")) {
+                    RowToggle(isOn: $liveButton)
                 }
             }
             SettingsCard(title: tr("settings.language", "Taal"),
@@ -354,16 +367,24 @@ private struct GeneralSettings: View {
 
 // MARK: Sneltoetsen
 
-private struct ShortcutSettings: View {
-    let apply: (Shortcut, Shortcut, Shortcut) -> String?
+struct ShortcutSettings: View {
+    let apply: (Shortcut, Shortcut, Shortcut, Shortcut) -> String?
     @State private var record = Shortcut.record
     @State private var dictate = Shortcut.dictate
     @State private var mark = Shortcut.mark
+    @State private var live = Shortcut.live
     @State private var editing: Field?
     @State private var error: String?
     @State private var monitor: Any?
 
-    enum Field { case record, dictate, mark }
+    enum Field: CaseIterable { case record, dictate, mark, live }
+
+    /// The fields whose shortcut is also used by another field (none: all different).
+    static func duplicates(_ s: [Field: Shortcut]) -> Set<Field> {
+        Set(s.filter { field, shortcut in s.contains { $0.key != field && $0.value == shortcut } }.keys)
+    }
+
+    private var current: [Field: Shortcut] { [.record: record, .dictate: dictate, .mark: mark, .live: live] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -375,10 +396,12 @@ private struct ShortcutSettings: View {
                 Divider()
                 SettingsRow(label: tr("shortcuts.mark", "Markeer dit moment"),
                             note: tr("shortcuts.mark.note2", "Werkt tijdens een opname, en in het venster bij het luisteren.")) { recorder(.mark, mark) }
+                Divider()
+                SettingsRow(label: tr("shortcuts.live", "Live transcriptie")) { recorder(.live, live) }
             }
             Button(tr("shortcuts.reset", "Herstel standaard")) {
                 stopEditing()
-                commit(.defaultRecord, .defaultDictate, .defaultMark)
+                commit([.record: .defaultRecord, .dictate: .defaultDictate, .mark: .defaultMark, .live: .defaultLive])
             }
         }
         .onDisappear { stopEditing() }
@@ -404,6 +427,7 @@ private struct ShortcutSettings: View {
         Hotkey.unregister(.record)
         Hotkey.unregister(.dictate)
         Hotkey.unregister(.mark)
+        Hotkey.unregister(.live)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == UInt16(kVK_Escape) && event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
                 stopEditing()
@@ -413,18 +437,15 @@ private struct ShortcutSettings: View {
                 error = tr("shortcuts.needModifier", "Gebruik ⌘, ⌃ of ⌥ in de combinatie.")
                 return nil
             }
-            let others: [Shortcut] = switch field {
-            case .record: [dictate, mark]
-            case .dictate: [record, mark]
-            case .mark: [record, dictate]
-            }
-            if others.contains(shortcut) {
+            var new = current
+            new[field] = shortcut
+            if Self.duplicates(new).contains(field) {
                 error = tr("shortcuts.duplicate", "Deze combinatie is al in gebruik voor een andere sneltoets.")
                 return nil
             }
             editing = nil
             removeMonitor()
-            commit(field == .record ? shortcut : record, field == .dictate ? shortcut : dictate, field == .mark ? shortcut : mark)
+            commit(new)
             return nil
         }
     }
@@ -432,7 +453,7 @@ private struct ShortcutSettings: View {
     private func stopEditing() {
         editing = nil
         removeMonitor()
-        _ = apply(record, dictate, mark) // re-register the unchanged shortcuts
+        _ = apply(record, dictate, mark, live) // re-register the unchanged shortcuts
     }
 
     private func removeMonitor() {
@@ -440,15 +461,18 @@ private struct ShortcutSettings: View {
         monitor = nil
     }
 
-    private func commit(_ newRecord: Shortcut, _ newDictate: Shortcut, _ newMark: Shortcut) {
-        if let problem = apply(newRecord, newDictate, newMark) {
+    private func commit(_ new: [Field: Shortcut]) {
+        let newRecord = new[.record] ?? record, newDictate = new[.dictate] ?? dictate
+        let newMark = new[.mark] ?? mark, newLive = new[.live] ?? live
+        if let problem = apply(newRecord, newDictate, newMark, newLive) {
             error = problem
-            _ = apply(record, dictate, mark)
+            _ = apply(record, dictate, mark, live)
             return
         }
         record = newRecord
         dictate = newDictate
         mark = newMark
+        live = newLive
         error = nil
     }
 }
@@ -465,6 +489,7 @@ private struct SoundSettings: View {
     @State private var mic = ""
     @State private var output = ""
     @State private var error: String?
+    @AppStorage(DictationSound.key, store: Prefs.store) private var dictationSounds = false
 
     struct Device: Hashable {
         let uid: String
@@ -472,10 +497,18 @@ private struct SoundSettings: View {
     }
 
     var body: some View {
-        SettingsCard(footer: error ?? tr("menu.mic.note", "Geldt voor alle apps, ook om te bellen"), red: error != nil) {
-            SettingsRow(label: tr("menu.mic", "Microfoon")) { picker($mic, inputs) }
-            Divider()
-            SettingsRow(label: tr("menu.output", "Geluidsuitvoer")) { picker($output, outputs) }
+        VStack(alignment: .leading, spacing: 18) {
+            SettingsCard(footer: error ?? tr("menu.mic.note", "Geldt voor alle apps, ook om te bellen"), red: error != nil) {
+                SettingsRow(label: tr("menu.mic", "Microfoon")) { picker($mic, inputs) }
+                Divider()
+                SettingsRow(label: tr("menu.output", "Geluidsuitvoer")) { picker($output, outputs) }
+            }
+            SettingsCard(title: tr("settings.dictation", "Dicteren")) {
+                SettingsRow(label: tr("settings.dictation.sounds", "Geluid bij starten en stoppen"),
+                            note: tr("settings.dictation.sounds.note2", "Een kort geluidje als Band·je begint te luisteren en als het stopt, ook bij live transcriptie.")) {
+                    RowToggle(isOn: $dictationSounds)
+                }
+            }
         }
         .onAppear(perform: load)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in load() }
@@ -548,7 +581,7 @@ private struct StorageSettings: View {
     @State private var folder = OutputLocation.directory
     @State private var syncOn = ICloudSync.isOn
     @State private var availability = ICloudSync.availability
-    /// ../specs/folders.md 4: folder rows at the top of the list, or only in the menus.
+    /// specs/folders.md 4: folder rows at the top of the list, or only in the menus.
     @AppStorage("showFoldersInList", store: Prefs.store) private var showFolders = true
 
     var body: some View {

@@ -53,6 +53,10 @@ struct SelftestOptions: Equatable, Sendable {
     var seek: Double?
     /// `--open-sheet speakers|share`: with `--demo-state open-newest`, opens that sheet too.
     var openSheet: String?
+    /// `--live-text <text>` and `--live-tentative <text>` for `--demo-state live`: the live screen's
+    /// settled text and the words still settling after it (App Store screenshots).
+    var liveText: String?
+    var liveTentative: String?
 
     var isEmpty: Bool { self == SelftestOptions() }
 
@@ -93,6 +97,8 @@ struct SelftestOptions: Equatable, Sendable {
             case "--search": search = value()
             case "--seek": seek = value().flatMap(Double.init)
             case "--open-sheet": openSheet = value()
+            case "--live-text": liveText = value()
+            case "--live-tentative": liveTentative = value()
             case "--speaker-names": speakerNames = (value() ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             default: break
             }
@@ -729,6 +735,11 @@ enum Selftest {
                 try await recorder.start(source: FakeMicSource(url: source))
                 result["ok"] = true
                 return .record
+            case "live":
+                // The live screen on its own with fixed text (App Store screenshots).
+                LiveTranscription.shared.showDemo(committed: options.liveText ?? "", tentative: options.liveTentative ?? "")
+                result["ok"] = true
+                return nil
             case "about":
                 result["ok"] = true
                 return .about

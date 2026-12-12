@@ -80,6 +80,7 @@ struct PaywallView: View {
                         .accessibilityAddTraits(.isHeader)
                     VStack(alignment: .leading, spacing: 16) {
                         point("text.quote", "Transcribe as many recordings as you want.")
+                        point("captions.bubble", "Live Transcribe without limit.")
                         point("checkmark.seal", "One payment, no subscription.")
                         point("lock", "Everything stays on your \(Device.name).")
                         point("mic", "Recording stays free, and what you made stays yours.")

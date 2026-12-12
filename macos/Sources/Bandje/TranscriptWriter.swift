@@ -189,7 +189,7 @@ enum TranscriptWriter {
 
         /// From `defaults write com.neurendal.bandje crosstalkOverlap 0.6` / `crosstalkDb 6`. Read from
         /// `Prefs.store`: under `DIRECT` that is the App Group suite, so there the domain is
-        /// `~/Library/Group\ Containers/KKWHW59YC3.je.bandje.shared/Library/Preferences/KKWHW59YC3.je.bandje.shared`.
+        /// `~/Library/Group\ Containers/YOUR_TEAM_ID.je.bandje.shared/Library/Preferences/YOUR_TEAM_ID.je.bandje.shared`.
         static var current: CrosstalkSettings {
             let d = Prefs.store
             return CrosstalkSettings(overlap: d.object(forKey: "crosstalkOverlap") == nil ? 0.6 : d.double(forKey: "crosstalkOverlap"),

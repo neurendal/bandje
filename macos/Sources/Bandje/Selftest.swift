@@ -5,6 +5,7 @@ import Carbon.HIToolbox
 import CoreAudio
 import Foundation
 import FoundationModels
+import Synchronization
 
 /// DEBUG-only command line test modes. Results go to ~/Music/Bandje/selftest/last.json,
 /// because `open` does not forward stdout.
@@ -97,7 +98,7 @@ enum Selftest {
                     delegate?.openMenuForSnapshot()
                 }
                 return true
-            case "window", "naming", "rename", "share", "welcome", "recorder", "keys":
+            case "window", "naming", "rename", "share", "welcome", "recorder", "keys", "live":
                 // `--select <json>`: that recording; `--library <folder>`: the folder the library shows
                 // (default the selftest folder); `--window-size 1280x800`; `--seek <s>`: the player at
                 // that position, so its sentence lights up (website screenshots); `--cue <json>`:
@@ -132,7 +133,17 @@ enum Selftest {
                         Activity.shared.level = { 0.5 }
                         Activity.shared.isRecording = true
                     }
-                    MainWindow.show(select: pick, nameSpeakers: which == "naming", tab: value("--tab"))
+                    if which == "live" {
+                        // The live screen on its own (App Store screenshots): `--live-text` as the
+                        // committed text, `--live-tentative` as the grey words still being heard.
+                        // Nothing listens; no recording is selected.
+                        let text = LiveText()
+                        text.state = .listening
+                        text.apply(committed: value("--live-text") ?? "", tentative: value("--live-tentative") ?? "")
+                        Activity.shared.liveText = text
+                        Activity.shared.live = .alone
+                    }
+                    MainWindow.show(select: which == "live" ? nil : pick, nameSpeakers: which == "naming", tab: value("--tab"))
                     if let size = value("--window-size")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
                         MainWindow.nsWindow?.setContentSize(NSSize(width: size[0], height: size[1]))
                         MainWindow.nsWindow?.center()
@@ -175,7 +186,7 @@ enum Selftest {
                 return true
             default:
                 // `--tab 0…5`: which settings tab.
-                SettingsWindow.show(apply: { _, _, _ in nil }, chooseFolder: { _ in false }, restart: {},
+                SettingsWindow.show(apply: { _, _, _, _ in nil }, chooseFolder: { _ in false }, restart: {},
                                     tab: value("--tab").flatMap(Int.init))
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { snapshot(which) }
@@ -256,6 +267,17 @@ enum Selftest {
             Task { await dictate(URL(fileURLWithPath: file)) }
             return true
         }
+        // `--selftest-live <seconds> [--selftest-fake-mic <file>]`: live text on its own (no file)
+        // through the app's controller, as from the menu; `--selftest-live-flow <job audio>`: the
+        // live text scenarios with recording, transcription and dictation (`liveFlow`).
+        if let seconds = value("--selftest-live").flatMap(Double.init) {
+            Task { await liveAlone(seconds: seconds) }
+            return true
+        }
+        if let job = value("--selftest-live-flow") {
+            Task { await liveFlow(job: URL(fileURLWithPath: job)) }
+            return true
+        }
         if let seconds = value("--selftest-record").flatMap(Double.init) {
             Task { await record(seconds: seconds, fakeMic: value("--selftest-fake-mic").map { URL(fileURLWithPath: $0) }) }
             return true
@@ -311,6 +333,13 @@ enum Selftest {
             let dictation = app.dictateForSelftest()
             result["dictationStarted"] = dictation.started
             result["dictationPaywall"] = dictation.paywall
+            Paywall.close(bought: false)
+        }
+        result["mayStartLive"] = Store.mayStartLive
+        if !Store.mayStartLive {
+            let live = app.liveForSelftest()
+            result["liveStarted"] = live.started
+            result["livePaywall"] = live.paywall
             Paywall.close(bought: false)
         }
         if Store.override == .free {
@@ -627,10 +656,23 @@ enum Selftest {
 
         let recorder = Recorder(url: url)
         recorder.fakeMicURL = fakeMic
+        // `--live`: live text on the recording's tap, as the toggle in the record window does
+        // (`Voz` as the app loads it); only the length of the committed text is kept.
+        let liveCount = LiveCount()
+        var liveFeed: LiveFeed?
+        var liveCommittedAtRebuild: Int?
+        if CommandLine.arguments.contains("--live") {
+            let feed = LiveFeed(tap: recorder.liveTap, onUpdate: { committed, _ in liveCount.committed = committed.count },
+                                onState: { state in
+                                    if case .unavailable(let message) = state { liveCount.problem = message }
+                                })
+            liveFeed = feed
+        }
         do {
             let requested = Date()
             guard await Permissions.microphoneAllowed() else { throw RecorderError(message: Permissions.microphoneDenied) }
             try recorder.start()
+            liveFeed?.start()
             // Wait until audio actually flows; the file starts at the first sample.
             let deadline = Date().addingTimeInterval(10)
             while recorder.stats.firstSampleDate == nil, Date() < deadline {
@@ -668,6 +710,7 @@ enum Selftest {
                 if let next = rebuilds.first, t >= next.at {
                     rebuilds.removeFirst()
                     try recorder.rebuild(forceNoMic: next.noMic)
+                    liveCommittedAtRebuild = liveCount.committed
                 }
                 if Date() >= nextHealthCheck {
                     nextHealthCheck = Date().addingTimeInterval(1)
@@ -677,6 +720,15 @@ enum Selftest {
                     }
                 }
                 try? await Task.sleep(for: .milliseconds(20))
+            }
+            if let liveFeed {
+                await liveFeed.stopNow() // its last words (the final pass) are in the count
+                liveFeed.stop()
+                try? await Task.sleep(for: .milliseconds(300)) // the final update reaches the main actor
+                result["liveCommitted"] = liveCount.committed
+                result["liveDropped"] = recorder.liveTap.dropped
+                result["liveCommittedAtRebuild"] = liveCommittedAtRebuild ?? NSNull()
+                if let problem = liveCount.problem { errors.append("live: " + problem) }
             }
             recorder.stop()
             result["stoppedAt"] = Date().timeIntervalSince1970
@@ -715,6 +767,277 @@ enum Selftest {
         write(["state": "done"], to: "state.json")
         write(result, to: "last.json")
         NSApp.terminate(nil)
+    }
+
+    /// The committed text's length as the live feed of `--selftest-record --live` reports it.
+    final class LiveCount {
+        var committed = 0
+        var problem: String?
+    }
+
+    /// CPU seconds (user + system, all threads) this process used so far.
+    nonisolated static func cpuSeconds() -> Double {
+        var r = rusage()
+        getrusage(RUSAGE_SELF, &r)
+        return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6
+    }
+
+    /// For the live selftests: the app as it runs live text (`LiveAppSelftest`), recordings in a fresh
+    /// `selftest/<folder>`, every capture with `--selftest-fake-mic` as its microphone.
+    static func prepareLive(folder: String) -> (BandjeApp, URL)? {
+        LiveAppSelftest.isOn = true
+        let dir = directory.appendingPathComponent(folder, isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        OutputLocation.snapshotDirectory = dir
+        Recorder.selftestFakeMicURL = value("--selftest-fake-mic").map { URL(fileURLWithPath: $0) }
+        guard let app = NSApp.delegate as? BandjeApp else {
+            write(["mode": "selftest-live", "errors": ["no app delegate"]], to: "last.json")
+            NSApp.terminate(nil)
+            return nil
+        }
+        app.prepareLiveSelftest()
+        return (app, dir)
+    }
+
+    /// Polls `condition` every 100 ms for at most `timeout` seconds; `each` runs at every poll.
+    static func wait(_ timeout: Double, each: () -> Void = {}, until condition: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            each()
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return condition()
+    }
+
+    /// `--selftest-live <seconds>`: Live transcriptie from the menu, without a recording, for
+    /// `seconds`; then ✕. state.json carries the pid and the CPU seconds every second (the memory
+    /// test reads the memory with `ps` meanwhile); last.json the committed text's length (never the text).
+    static func liveAlone(seconds: Double) async {
+        guard let (app, dir) = prepareLive(folder: "live-alone") else { return }
+        var result: [String: Any] = ["mode": "selftest-live", "requestedSeconds": seconds, "pid": Int(getpid()),
+                                     "mayStartLive": Store.mayStartLive, "storeActive": Store.isActive,
+                                     "systemAudio": "\(Permissions.systemAudio)"]
+        app.startLiveAlone()
+        let started = Date(), cpu0 = cpuSeconds()
+        var maxDropped = 0, firstText: Double?, nextState = Date()
+        var samples: [[String: Any]] = []
+        while Date().timeIntervalSince(started) < seconds {
+            let state = app.liveSelftestState
+            let committed = state["liveCommitted"] as? Int ?? 0
+            maxDropped = max(maxDropped, state["liveDropped"] as? Int ?? 0)
+            if firstText == nil, committed > 0 { firstText = Date().timeIntervalSince(started) }
+            if Date() >= nextState {
+                nextState = nextState.addingTimeInterval(1)
+                let t = Date().timeIntervalSince(started)
+                let sample: [String: Any] = ["t": t, "cpuSeconds": cpuSeconds() - cpu0, "liveCommitted": committed,
+                                             "liveState": state["liveState"] ?? "", "liveCapture": state["liveCapture"] ?? false]
+                if Int(t) % 10 == 0 || t < 30 { samples.append(sample) }
+                write(["state": "live", "pid": Int(getpid()), "startedAt": started.timeIntervalSince1970,
+                       "live": state["live"] ?? "", "liveState": state["liveState"] ?? ""].merging(sample) { a, _ in a },
+                      to: "state.json")
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        let wall = Date().timeIntervalSince(started), cpu = cpuSeconds() - cpu0
+        let state = app.liveSelftestState
+        result["live"] = state["live"]
+        result["liveCapture"] = state["liveCapture"]
+        app.stopLive()
+        result["liveAfterStop"] = app.liveSelftestState["live"]
+        result["seconds"] = wall
+        result["cpuSeconds"] = cpu
+        result["averageCPU"] = cpu / max(wall, 1)
+        result["firstTextAfter"] = firstText ?? NSNull()
+        result["liveCommitted"] = state["liveCommitted"]
+        result["liveDropped"] = max(maxDropped, state["liveDropped"] as? Int ?? 0)
+        result["samples"] = samples
+        result["files"] = (try? FileManager.default.subpathsOfDirectory(atPath: dir.path)) ?? []
+        result["alerts"] = LiveAppSelftest.alerts
+        result["voz"] = VozUse.report()
+        result["errors"] = LiveAppSelftest.alerts.isEmpty ? [String]() : ["alerts: " + LiveAppSelftest.alerts.joined(separator: "; ")]
+        write(["state": "done"], to: "state.json")
+        write(result, to: "last.json")
+        NSApp.terminate(nil)
+    }
+
+    /// `--selftest-live-flow <job audio> --selftest-fake-mic <speech> --selftest-dictate-sample <wav>`:
+    /// the paths around live text in one launch, through the app's controller (spec live-transcription 13):
+    /// 1. a transcription runs when live text starts: live text waits, then starts after it;
+    /// 2. screenshots of the live screen (light, dark; its aA button shows);
+    /// 3. a dictation during live text: live text pauses and resumes;
+    /// 4. ✕ with a job queued behind live text: the job starts only once the feed let go of Voz;
+    /// 5. "Neem ook op": a recording from now on, live text runs on, the sidebar's buttons stay
+    ///    hidden; screenshots of the live screen while recording (the cassette on top);
+    /// 6. a job queued, then Stop: the recording and the live text end, the job and the recording's
+    ///    transcription run after the feed let go of Voz (spec 6.2a);
+    /// 7. screenshots of the sidebar with the live button setting off and on.
+    /// Voz's users are logged (`VozUse`): live text and a job never hold it at once.
+    static func liveFlow(job source: URL) async {
+        guard let (app, dir) = prepareLive(folder: "live-flow") else { return }
+        var r: [String: Any] = ["mode": "selftest-live-flow", "pid": Int(getpid()), "mayStartLive": Store.mayStartLive]
+        var errors: [String] = []
+        write(["state": "running", "pid": Int(getpid())], to: "state.json")
+        MainWindow.show()
+        MainWindow.nsWindow?.setContentSize(NSSize(width: 960, height: 620))
+        MainWindow.nsWindow?.center()
+        NSApp.activate(ignoringOtherApps: true)
+        MainWindow.nsWindow?.makeKeyAndOrderFront(nil)
+        func state() -> [String: Any] { app.liveSelftestState }
+        func committed() -> Int { state()["liveCommitted"] as? Int ?? 0 }
+        func flag(_ key: String) -> Bool { state()[key] as? Bool ?? false }
+        func text(_ key: String) -> String { state()[key] as? String ?? "" }
+
+        // 1. A transcription runs; live text starts and waits for it.
+        let jobDir = dir.appendingPathComponent("job", isDirectory: true)
+        try? FileManager.default.createDirectory(at: jobDir, withIntermediateDirectories: true)
+        let job = jobDir.appendingPathComponent(source.lastPathComponent)
+        try? FileManager.default.copyItem(at: source, to: job)
+        /// A copy of the job audio in `selftest/live-flow/<name>/`.
+        func extraJob(_ name: String) -> URL {
+            let d = dir.appendingPathComponent(name, isDirectory: true)
+            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            let url = d.appendingPathComponent(source.lastPathComponent)
+            try? FileManager.default.copyItem(at: source, to: url)
+            return url
+        }
+        func transcribed(_ audio: URL) -> Bool {
+            FileManager.default.fileExists(atPath: audio.deletingPathExtension().appendingPathExtension("json").path)
+        }
+        app.enqueueTranscription(job)
+        r["jobRunningAtLiveStart"] = flag("transcribing")
+        let jobStart = Date()
+        app.startLiveAlone()
+        var sawWaiting = false, feedRanDuringJob = false
+        _ = await wait(240, each: {
+            if text("liveState") == "waiting" { sawWaiting = true }
+            if flag("feedRunning") && flag("transcribing") { feedRanDuringJob = true }
+        }, until: { !flag("transcribing") })
+        let jobEnd = Date()
+        r["jobSeconds"] = jobEnd.timeIntervalSince(jobStart)
+        r["sawWaiting"] = sawWaiting
+        r["feedRanDuringJob"] = feedRanDuringJob
+        r["jobTranscript"] = FileManager.default.fileExists(atPath: job.deletingPathExtension().appendingPathExtension("json").path)
+        r["listeningAfterJob"] = await wait(30, until: { text("liveState") == "listening" })
+            ? Date().timeIntervalSince(jobEnd) : -1
+        r["firstTextAfterJob"] = await wait(45, until: { committed() > 0 }) ? Date().timeIntervalSince(jobEnd) : -1
+
+        // 2. The live screen, light and dark; the sidebar's buttons are hidden.
+        _ = await wait(30, until: { committed() >= 60 })
+        r["sidebarButtonsOnLiveScreen"] = flag("sidebarButtons")
+        var shots: [String] = []
+        for look in ["light", "dark"] {
+            if let file = await capture("live-screen-\(look)", dark: look == "dark") { shots.append(file) }
+        }
+        NSApp.appearance = nil
+
+        // 3. Dictation during live text: it pauses, dictation runs, live text resumes.
+        if let sample = value("--selftest-dictate-sample") {
+            let rate = 48_000.0
+            if let audio = try? Transcriber.readChannels(URL(fileURLWithPath: sample), rate: rate).channels {
+                LiveAppSelftest.dictationSamples = (Transcriber.downmix(audio), rate)
+            }
+        }
+        app.startDictationForSelftest()
+        let pausedForDictation = await wait(2, until: { !flag("feedRunning") })
+        r["livePausedForDictation"] = pausedForDictation && flag("dictating")
+        try? await Task.sleep(for: .seconds(1.5))
+        app.finishDictationForSelftest()
+        var feedRanDuringDictation = false
+        let dictationDone = await wait(60, each: {
+            if flag("feedRunning") && flag("dictating") { feedRanDuringDictation = true }
+        }, until: { !flag("dictating") })
+        r["dictationFinished"] = dictationDone
+        r["feedRanDuringDictation"] = feedRanDuringDictation
+        r["dictatedCharacters"] = LiveAppSelftest.dictatedCharacters
+        r["liveResumedAfterDictation"] = await wait(5, until: { flag("feedRunning") })
+        let afterDictation = committed()
+        r["textAfterDictation"] = await wait(40, until: { committed() > afterDictation })
+
+        // 4. ✕ with a job queued behind live text: it starts only after the feed's final pass.
+        let job2 = extraJob("job2")
+        app.enqueueTranscription(job2)
+        r["queuedBehindLive"] = (state()["queued"] as? Int ?? 0) == 1 && !flag("transcribing")
+        app.stopLive()
+        r["liveAfterX"] = text("live")
+        r["sidebarButtonsAfterX"] = flag("sidebarButtons")
+        r["jobAfterX"] = await wait(240, until: { transcribed(job2) && !flag("transcribing") })
+        // Live text again, for "Neem ook op".
+        app.startLiveAlone()
+        _ = await wait(30, until: { text("liveState") == "listening" })
+        let again = committed()
+        r["textAgainAfterX"] = await wait(45, until: { committed() > again })
+
+        // 5. "Neem ook op": a recording from now on; the live text runs on with the recording's capture.
+        app.recordFromLive()
+        r["recordingStarted"] = await wait(40, until: { flag("recording") })
+        let atSwitch = committed()
+        r["committedAtSwitch"] = atSwitch
+        r["textAfterRecordToo"] = await wait(40, until: { committed() > atSwitch })
+        r["liveDuringRecording"] = text("live")
+        r["sidebarButtonsWhileRecordingFromLive"] = flag("sidebarButtons")
+        try? await Task.sleep(for: .seconds(4))
+        for look in ["light", "dark"] {
+            if let file = await capture("live-recording-\(look)", dark: look == "dark") { shots.append(file) }
+        }
+        NSApp.appearance = nil
+        let recording = (state()["recordingPath"] as? String).map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
+        r["recordingDroppedSamples"] = state()["droppedSamples"]
+        r["liveDroppedInRecording"] = state()["liveDropped"]
+
+        // 6. A job queued behind live text, then Stop: everything ends; the job and the recording's
+        //    transcription run once the feed let go of Voz.
+        let job3 = extraJob("job3")
+        app.enqueueTranscription(job3)
+        r["liveCommitted"] = committed()
+        app.toggleRecordingForSelftest()
+        r["liveAfterStop"] = text("live")
+        r["recordingAfterStop"] = flag("recording")
+        r["sidebarButtonsAfterStop"] = flag("sidebarButtons")
+        func transcripts() -> [String] {
+            guard let recording else { return [] }
+            return ((try? FileManager.default.contentsOfDirectory(atPath: recording.path)) ?? [])
+                .filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }
+        }
+        let stopAt = Date()
+        r["transcriptAfterStop"] = await wait(300, until: {
+            !transcripts().isEmpty && transcribed(job3) && !flag("transcribing") && (state()["queued"] as? Int ?? 0) == 0
+        })
+        r["transcriptAfterStopSeconds"] = Date().timeIntervalSince(stopAt)
+        r["recording"] = recording?.lastPathComponent ?? NSNull()
+
+        // 7. The sidebar with the live button setting off and on (the user's own value is restored).
+        let savedButton = Prefs.store.object(forKey: LivePolicy.buttonKey)
+        for on in [false, true] {
+            Prefs.store.set(on, forKey: LivePolicy.buttonKey)
+            for look in ["light", "dark"] {
+                if let file = await capture("sidebar-\(on ? "on" : "off")-\(look)", dark: look == "dark") { shots.append(file) }
+            }
+        }
+        Prefs.store.set(savedButton, forKey: LivePolicy.buttonKey)
+        NSApp.appearance = nil
+
+        r["shots"] = shots
+        r["voz"] = VozUse.report()
+        r["alerts"] = LiveAppSelftest.alerts
+        if !LiveAppSelftest.alerts.isEmpty { errors.append("alerts: " + LiveAppSelftest.alerts.joined(separator: "; ")) }
+        r["errors"] = errors
+        write(["state": "done"], to: "state.json")
+        write(r, to: "last.json")
+        NSApp.terminate(nil)
+    }
+
+    /// The Band·je window as drawn (no screen recording) in light or dark, to `selftest/snapshot-<name>.png`.
+    static func capture(_ name: String, dark: Bool) async -> String? {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        try? await Task.sleep(for: .milliseconds(800))
+        guard let window = MainWindow.nsWindow, let frameView = window.contentView?.superview,
+              let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { return nil }
+        frameView.cacheDisplay(in: frameView.bounds, to: rep)
+        let url = directory.appendingPathComponent("snapshot-\(name).png")
+        guard (try? rep.representation(using: .png, properties: [:])?.write(to: url)) != nil else { return nil }
+        return url.path
     }
 
     static func write(_ object: [String: Any], to name: String) {
@@ -799,7 +1122,7 @@ enum HandoffSelftest {
     }
 
     /// The real builds' ids and settings: a test never runs as them or writes there.
-    static let realIDs: Set<String> = ["com.neurendal.bandje", "je.bandje.mac", "KKWHW59YC3.je.bandje.shared"]
+    static let realIDs: Set<String> = ["com.neurendal.bandje", "je.bandje.mac", "YOUR_TEAM_ID.je.bandje.shared"]
 
     /// Exits (status 3) before anything is read or written when the test would run as a real build,
     /// with the real settings, or without its own stand-in for ~/Music/Bandje.
@@ -871,6 +1194,60 @@ enum HandoffSelftest {
               let cmd = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let seq = cmd["seq"] as? Int, seq > after else { return nil }
         return cmd
+    }
+}
+#endif
+
+#if DEBUG
+/// `--selftest-live`, `--selftest-live-flow`: the app's own live text controller runs for real
+/// (captures, Voz), but recordings stay in the selftest folder (no iCloud, no chosen folder), the
+/// recording notice and the microphone warnings never show, alerts are noted instead of shown, a
+/// dictation is a stand-in that "heard" `dictationSamples` and is never pasted.
+enum LiveAppSelftest {
+    nonisolated(unsafe) static var isOn = false
+    nonisolated(unsafe) static var alerts: [String] = []
+    nonisolated(unsafe) static var dictationSamples: (samples: [Float], rate: Double)?
+    /// Length of the last recognised dictation (never its text); -1 before one.
+    nonisolated(unsafe) static var dictatedCharacters = -1
+}
+
+/// Who held the shared `Voz` when (selftest): a live session from its start until it finished or
+/// was dropped, a transcription or dictation for its whole run. Spec live-transcription 8.3: live
+/// text and a job never hold it at once, and jobs never overlap each other.
+enum VozUse {
+    private struct Span { let kind: String; let start: Double; var end: Double? }
+    private static let spans = Mutex<[Span]>([])
+
+    static func begin(_ kind: String) -> Int {
+        let now = Date().timeIntervalSince1970
+        return spans.withLock { $0.append(Span(kind: kind, start: now)); return $0.count - 1 }
+    }
+
+    static func end(_ id: Int) {
+        let now = Date().timeIntervalSince1970
+        spans.withLock { if id < $0.count { $0[id].end = now } }
+    }
+
+    /// The spans (seconds from the first) and every overlap between two of them that are not both live.
+    static func report() -> [String: Any] {
+        let all = spans.withLock { $0 }
+        let t0 = all.first?.start ?? 0
+        let now = Date().timeIntervalSince1970
+        var overlaps: [String] = []
+        for i in all.indices {
+            for j in all.indices where j > i {
+                let a = all[i], b = all[j]
+                guard !(a.kind == "live" && b.kind == "live") else { continue }
+                let overlap = min(a.end ?? now, b.end ?? now) - max(a.start, b.start)
+                if overlap > 0 {
+                    overlaps.append(String(format: "%@ %.2f-%.2f / %@ %.2f-%.2f: %.2f s", a.kind, a.start - t0, (a.end ?? now) - t0,
+                                           b.kind, b.start - t0, (b.end ?? now) - t0, overlap))
+                }
+            }
+        }
+        return ["spans": all.map { ["kind": $0.kind, "start": $0.start - t0, "end": ($0.end ?? now) - t0] },
+                "overlaps": overlaps,
+                "counts": Dictionary(grouping: all, by: \.kind).mapValues(\.count)]
     }
 }
 #endif

@@ -2,7 +2,7 @@ import AppKit
 import BandjeKit
 import SwiftUI
 
-// Library folders in the window (../specs/folders.md 4–6): rows at the top of the list, a folder
+// Library folders in the window (specs/folders.md 4–6): rows at the top of the list, a folder
 // opens in the list (the player stays), Move to Folder, the folder sheet and the two-step delete.
 
 extension FolderColor {

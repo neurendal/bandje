@@ -2,7 +2,7 @@ import BandjeKit
 import Foundation
 
 /// Per-recording metadata that is not the transcript: `<folder>/.bandje.json` (hidden, moves with the
-/// folder). The same file as the iPhone app writes (bandje-ios `Library.swift`), so both read each other's.
+/// folder). The same file as the iPhone app writes (ios `Library.swift`), so both read each other's.
 struct RecordingMeta: Codable, Equatable {
     var created: Date
     /// Seconds of recording time the user marked (iPhone); kept, not made on the Mac.

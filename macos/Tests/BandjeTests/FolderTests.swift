@@ -5,7 +5,7 @@ import PDFKit
 import Testing
 @testable import Bandje
 
-/// Library folders on the Mac (../specs/folders.md): scanning, sync with folders, Finder tags,
+/// Library folders on the Mac (specs/folders.md): scanning, sync with folders, Finder tags,
 /// and the folder operations.
 @Suite(.serialized)
 final class FolderTests {
@@ -320,7 +320,7 @@ final class FolderTests {
         #expect(BandjeApp.foldersMenuLayout([]) == [.newFolder])
     }
 
-    // MARK: The list after a move (../specs/folders.md 10.3)
+    // MARK: The list after a move (specs/folders.md 10.3)
 
     @Test func listFolderAfterMoveStays() throws {
         let lutra = try OutputLocation.ensureFolder(named: "Lutra", color: .blue, in: dir)
@@ -337,7 +337,7 @@ final class FolderTests {
         #expect(MainWindow.Selection.listFolder(showing: top, open: "Lutra", follow: true) == nil)
     }
 
-    // MARK: Picking several recordings (../specs/folders.md 10.6)
+    // MARK: Picking several recordings (specs/folders.md 10.6)
 
     @Test func pickWithClicks() {
         let u = (0..<5).map { URL(fileURLWithPath: "/r/\($0)") }

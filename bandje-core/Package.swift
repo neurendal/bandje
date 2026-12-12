@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import PackageDescription
 
-// BandjeKit: code shared by Bandje for macOS (../bandje-mac) and for iOS (../bandje-ios).
+// BandjeKit: code shared by Bandje for macOS (../macos) and for iOS (../ios).
 // No dependencies and no networking code (scripts/check-no-network.sh).
 let package = Package(
     name: "bandje-core",

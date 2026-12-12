@@ -83,12 +83,26 @@ Hay dos formas de usar el atajo:
 - **Pulsar** ⌃⌥⌘D: Band·je escucha hasta que pulses Return u otra vez ⌃⌥⌘D. El Return no se envía a la app.
 - **Mantener** ⌃⌥⌘D: Band·je escucha mientras mantienes pulsadas las teclas y deja el texto en el portapapeles al soltarlas.
 
-Pulsa Esc para cancelar. El icono de la barra de menús se vuelve naranja mientras Band·je escucha, con el tiempo al lado. Un dictado puede durar hasta cinco minutos; en los últimos 30 segundos el tiempo parpadea.
+Pulsa Esc para cancelar. El icono de la barra de menús se vuelve naranja mientras Band·je escucha, con el tiempo al lado. Un dictado puede durar hasta cinco minutos; en los últimos 30 segundos el tiempo parpadea. ¿Quieres oírlo? Activa **Sonido al empezar y al terminar** en [Ajustes](#settings) › Sonido: un sonido breve cuando Band·je empieza a escuchar y cuando se detiene (no al cancelar).
 
 ### Pegar
 Tras dictar, el texto está en el portapapeles y aparece ⌘V un momento junto al casete. Pulsa ⌘V para pegarlo donde está tu cursor. El texto se queda en el portapapeles hasta que copies otra cosa, así que también puedes pegarlo más tarde o en más sitios.
 
 No se guarda nada de lo que dictas.
+
+## Transcripción en directo {#live}
+Mira en grande lo que se dice, mientras se dice.
+
+La transcripción en directo muestra las palabras en pantalla, en grande, mientras alguien habla: una ayuda para personas con dificultades auditivas o sordas, y para quien quiera seguir la conversación. Ocurre en tu Mac, como todo en Band·je.
+
+- Inícialo con **Transcripción en directo** en el menú de la barra de menús, debajo de Grabar, o pulsa ⌃⌥⌘L. Puedes cambiar el atajo en [Ajustes](#settings) › Atajos. ¿Prefieres un botón? Activa **Botón de transcripción en directo junto a grabar** en Ajustes: un botón más pequeño a la derecha del botón de grabar en la ventana.
+- **No se guarda nada.** Sin grabación, el texto desaparece al cerrar la vista con ✕. Solo se guarda una grabación que tú inicies, y tras Detener recibe la transcripción de siempre.
+- **Grabar también** (el botón rojo) inicia una grabación mientras el texto en directo sigue visible. Al grabar, el casete y el reloj se ven arriba. **Detener** termina la grabación y el texto en directo.
+- Durante una grabación también puedes mostrar el texto: haz clic en el globo junto a Detener (o **Mostrar texto en directo** en el menú) y ocúltalo con el mismo botón.
+- **Tamaño del texto** (aA) hace el texto más pequeño o más grande.
+- No hay selección de idioma: Band·je reconoce el idioma solo. Conoce 25 idiomas; con cualquier otro, el texto no tiene sentido.
+- Los sonidos de dictado en [Ajustes](#settings) › Sonido también suenan al empezar y terminar el texto en directo.
+- **Gratis:** 15 minutos por dispositivo en total; solo cuenta el tiempo en que Band·je oye sonido (voz, pero también ruido o música), no el silencio. Cuando quedan 5 minutos, Band·je lo dice; al agotarse, un mensaje lo avisa tras la sesión. Band·je Ilimitado ([Band·je Ilimitado](#purchases)) no tiene límite. Necesita los modelos de voz, como transcribir.
 
 ## Resúmenes {#summaries}
 Band·je puede resumir una conversación con el formato que elijas, con Apple Intelligence en tu Mac.
@@ -189,11 +203,12 @@ Band·je es gratis. Grabar siempre es gratis y nunca tiene límite.
 
 - **Transcribir** es gratis para tus 5 primeras grabaciones. Una grabación cuenta una vez, cuando termina su primera transcripción; volver a transcribirla es gratis.
 - **Dictar** es gratis durante 15 minutos de audio dictado en total. Un dictado en curso cuando se acaban los minutos termina con normalidad. Tras 10 minutos, Band·je te dice una vez cuántos minutos gratis quedan; el menú de la barra de menús también lo muestra.
+- **[La transcripción en directo](#live)** es gratis durante 15 minutos en total. Solo cuenta el tiempo en que Band·je oye sonido, no el silencio. Una sesión en curso cuando se acaban los minutos sigue hasta el final.
 - Lo que ya tienes sigue siendo tuyo: transcripciones, resúmenes, compartir y exportar nunca se bloquean. Los resúmenes son gratis en cualquier transcripción.
 
 Dos compras, cada una de un solo pago, sin suscripción:
 
-- **Band·je Ilimitado**: transcripción y dictado sin límite.
+- **Band·je Ilimitado**: transcripción, dictado y transcripción en directo sin límite.
 - **Band·je Dictado**: dictado sin límite.
 
 Cómpralas en **Ajustes… › Compras**, o elige **Comprar Band·je Ilimitado…** en el menú Band·je mientras la ventana está abierta. Cuando se acaban las transcripciones gratis, **Transcribir** muestra primero Band·je Ilimitado; una transcripción automática no empieza, y la grabación lo indica.

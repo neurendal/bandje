@@ -23,7 +23,7 @@ Tests: `swift test` (macOS) and `xcodebuild -scheme bandje-core -destination <iO
 The apps use it by path, so the folders sit side by side:
 
     bandje-core/    this package
-    bandje-mac/     Package.swift and mas/project.yml: ../bandje-core
-    bandje-ios/     project.yml: ../bandje-core
+    macos/          Package.swift and mas/project.yml: ../bandje-core
+    ios/            project.yml: ../bandje-core
 
 License: GPL-3.0-only (LICENSE), as the apps.

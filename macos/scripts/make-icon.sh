@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Resources/AppIcon.icns (macOS 15 and the SwiftPM `make` build) from Resources/AppIcon.icon,
-# the Icon Composer document shared with the iPhone app (bandje-ios Bandje/AppIcon.icon; copy it
+# the Icon Composer document shared with the iPhone app (ios/Bandje/AppIcon.icon; copy it
 # here when it changes, then run this). The App Store build also compiles the .icon itself (Liquid
 # Glass, dark and tinted variants on macOS 26).
 set -eu

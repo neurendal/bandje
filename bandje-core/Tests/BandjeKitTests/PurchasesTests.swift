@@ -392,3 +392,108 @@ struct FixedSource: EntitlementSource {
         #expect(!p.hasDictation)
     }
 }
+
+/// Live transcription: 15 free minutes per device, own counter, then Band·je Unlimited only
+/// (specs/live-transcription.md 8.5, owner 2026-12-10).
+@MainActor @Suite struct LiveAllowanceTests {
+    @Test func oldUsageDecodesWithZeroLive() throws {
+        let json = Data(#"{"transcribed":[],"dictationSeconds":120}"#.utf8)
+        let usage = try JSONDecoder().decode(FreeUsage.self, from: json)
+        #expect(usage.liveSeconds == 0)
+        #expect(usage.dictationSeconds == 120)
+        // And back: a usage with live seconds round-trips.
+        let live = FreeUsage(transcribed: ["a"], dictationSeconds: 1, liveSeconds: 42)
+        #expect(try JSONDecoder().decode(FreeUsage.self, from: JSONEncoder().encode(live)) == live)
+    }
+
+    @Test func liveAllowanceIs15Minutes() {
+        #expect(FreeAllowance.liveSeconds == 15 * 60)
+        #expect(FreeAllowance.liveWarnSeconds == 10 * 60)
+        #expect(PurchaseRules.mayStartLive(unlimited: false, usage: FreeUsage(liveSeconds: 899)))
+        #expect(PurchaseRules.liveSecondsLeft(FreeUsage(liveSeconds: 899)) == 1)
+        #expect(!PurchaseRules.mayStartLive(unlimited: false, usage: FreeUsage(liveSeconds: 900)))
+        #expect(PurchaseRules.liveSecondsLeft(FreeUsage(liveSeconds: 950)) == 0)
+        #expect(PurchaseRules.mayStartLive(unlimited: true, usage: FreeUsage(liveSeconds: 950)))
+        // Its own counter: dictation used up leaves live untouched, and the other way round.
+        let dictated = FreeUsage(dictationSeconds: FreeAllowance.dictationSeconds)
+        #expect(PurchaseRules.mayStartLive(unlimited: false, usage: dictated))
+        let lived = FreeUsage(liveSeconds: FreeAllowance.liveSeconds)
+        #expect(PurchaseRules.mayDictate(unlocked: false, usage: lived))
+    }
+
+    @Test func dictationDoesNotUnlockLive() {
+        let p = Purchases(storage: MemoryUsageStorage(FreeUsage(liveSeconds: 900)))
+        p.start(override: .dictation)
+        #expect(p.hasDictation && !p.hasUnlimited)
+        #expect(!p.mayStartLive)
+
+        // Nothing bought: the same, and the minutes keep being counted.
+        let s = Purchases(storage: MemoryUsageStorage(FreeUsage(liveSeconds: 900)))
+        s.setExistingCustomerForTesting(false)
+        #expect(s.mayStartLive == false)
+        s.noteLive(10)
+        #expect(s.usage.liveSeconds == 910)
+    }
+
+    @Test func legacyHasLive() {
+        let p = Purchases(storage: MemoryUsageStorage(FreeUsage(liveSeconds: 10_000)))
+        p.start(override: .existing)
+        #expect(p.mayStartLive)
+        let known = Purchases(storage: MemoryUsageStorage(FreeUsage(liveSeconds: 10_000)))
+        known.setExistingCustomerForTesting(true)
+        #expect(known.mayStartLive)
+        // Not counted for whoever has Unlimited.
+        known.noteLive(60)
+        #expect(known.usage.liveSeconds == 10_000)
+        let u = Purchases(storage: MemoryUsageStorage())
+        u.start(override: .unlimited)
+        #expect(!u.noteLive(700))
+        #expect(u.usage.liveSeconds == 0)
+    }
+
+    @Test func liveWarningOnce() {
+        #expect(PurchaseRules.crossesLiveWarning(before: 590, after: 610))
+        #expect(!PurchaseRules.crossesLiveWarning(before: 610, after: 700))
+        #expect(!PurchaseRules.crossesLiveWarning(before: 0, after: 599))
+        let p = Purchases(storage: MemoryUsageStorage())
+        p.setExistingCustomerForTesting(false)
+        #expect(!p.noteLive(590))
+        #expect(p.noteLive(20))
+        #expect(!p.noteLive(30))
+        // Unknown whether this is an existing customer: counted, no warning (treated as unlocked).
+        let unknown = Purchases(storage: MemoryUsageStorage())
+        #expect(!unknown.noteLive(700))
+        #expect(unknown.usage.liveSeconds == 700)
+    }
+
+    @Test func sessionPastAllowanceIsNotCut() {
+        let storage = MemoryUsageStorage()
+        let p = Purchases(storage: storage)
+        p.setExistingCustomerForTesting(false)
+        // One session runs on past the allowance: every note is only counted, nothing else.
+        for _ in 0..<40 { p.noteLive(30) }
+        #expect(p.usage.liveSeconds == 1200)
+        #expect(storage.load()?.liveSeconds == 1200)
+        #expect(p.liveSecondsLeft == 0)
+        // Live minutes never touch the other counters.
+        #expect(p.usage.dictationSeconds == 0 && p.usage.transcribed.isEmpty)
+        #expect(!p.noteLive(0) && !p.noteLive(-5))
+        #expect(p.usage.liveSeconds == 1200)
+    }
+
+    @Test func nextStartNeedsUnlimited() {
+        let p = Purchases(storage: MemoryUsageStorage())
+        p.setExistingCustomerForTesting(false)
+        #expect(p.mayStartLive)
+        p.noteLive(905)
+        #expect(!p.mayStartLive)
+        p.licenseUnlimited = true
+        #expect(p.mayStartLive)
+
+        let used = Purchases(storage: MemoryUsageStorage())
+        used.start(override: .used)
+        #expect(!used.mayStartLive)
+        used.start(override: .free)
+        #expect(used.mayStartLive && used.liveSecondsLeft == FreeAllowance.liveSeconds)
+    }
+}

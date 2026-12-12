@@ -95,12 +95,26 @@ De sneltoets werkt op twee manieren:
 - **Tik** op ⌃⌥⌘D: Band·je luistert tot je op Return drukt, of nog een keer op ⌃⌥⌘D. De Return zelf gaat niet naar de app.
 - **Houd** ⌃⌥⌘D vast: Band·je luistert zolang je de toetsen vasthoudt en zet de tekst op het klembord als je loslaat.
 
-Esc breekt af. Het icoon in de menubalk is oranje zolang Band·je luistert, met de tijd ernaast. Eén keer dicteren duurt maximaal vijf minuten; in de laatste 30 seconden knippert de tijd.
+Esc breekt af. Het icoon in de menubalk is oranje zolang Band·je luistert, met de tijd ernaast. Eén keer dicteren duurt maximaal vijf minuten; in de laatste 30 seconden knippert de tijd. Wil je het horen? Zet **Geluid bij starten en stoppen** aan in [Instellingen](#settings) › Geluid: een kort geluidje als Band·je begint te luisteren en als het stopt (niet als je afbreekt).
 
 ### Plakken
 Na het dicteren staat de tekst op het klembord en staat er even ⌘V naast het cassettebandje. Druk op ⌘V om hem te plakken waar je cursor staat. De tekst blijft op het klembord tot je iets anders kopieert, dus je kunt hem ook later of op meer plekken plakken.
 
 Wat je dicteert, wordt nergens bewaard.
+
+## Live transcriptie {#live}
+Zie wat er gezegd wordt, groot, terwijl het gezegd wordt.
+
+Live transcriptie toont de woorden op je scherm terwijl iemand spreekt, als grote tekst: een hulp voor slechthorenden en doven, en voor iedereen die mee wil lezen. Het gebeurt op je Mac, zoals alles in Band·je.
+
+- Start het met **Live transcriptie** in het menubalkmenu, onder Opnemen, of druk op ⌃⌥⌘L. De sneltoets kun je veranderen in [Instellingen](#settings) › Sneltoetsen. Liever een knop? Zet **Knop voor live transcriptie naast opnemen** aan in Instellingen: een kleinere knop rechts van de opnameknop in het venster.
+- **Er wordt niets bewaard.** Zonder opname is de tekst weg als je het beeld sluit met ✕. Alleen een opname die je start wordt bewaard, en die krijgt na Stop de gewone transcriptie.
+- **Neem ook op** (de rode knop) start een opname terwijl de live tekst blijft staan. Tijdens het opnemen staan het cassettebandje en de klok bovenaan. **Stop** beëindigt de opname en de live tekst.
+- Tijdens een opname kun je de tekst ook tonen: klik op de tekstballon naast Stop (of **Toon live tekst** in het menu) en verberg hem met dezelfde knop.
+- **Tekstgrootte** (aA) maakt de tekst kleiner of groter.
+- Er is geen taalkeuze: Band·je hoort zelf welke taal het is. Het kent 25 talen; bij een andere taal is de tekst onzin.
+- De dicteergeluidjes in [Instellingen](#settings) › Geluid klinken ook bij het starten en stoppen van live tekst.
+- **Gratis:** 15 minuten per apparaat in totaal; alleen de tijd dat Band·je geluid hoort telt (spraak, maar ook ruis of muziek), stilte niet. Bij nog 5 minuten zegt Band·je het, en zijn ze op, dan meldt een bericht dat na de sessie. Band·je Onbeperkt ([Band·je Onbeperkt](#purchases)) heeft geen limiet. Het heeft de spraakmodellen nodig, net als transcriberen.
 
 ## Samenvatten {#summaries}
 Band·je kan een gesprek samenvatten in een vorm die je zelf kiest, met Apple Intelligence op je Mac.
@@ -201,11 +215,12 @@ Band·je is gratis. Opnemen is altijd gratis en nooit beperkt.
 
 - **Transcriberen** is gratis voor je eerste 5 opnames. Een opname telt één keer, als de eerste transcriptie klaar is; dezelfde opname opnieuw transcriberen is gratis.
 - **Dicteren** is gratis voor in totaal 15 minuten gedicteerde audio. Een dictaat dat loopt als de minuten op zijn, gaat gewoon door tot het eind. Na 10 minuten zegt Band·je één keer hoeveel gratis minuten er nog over zijn; het menu in de menubalk laat het ook zien.
+- **[Live transcriptie](#live)** is gratis voor in totaal 15 minuten. Alleen de tijd dat Band·je geluid hoort telt, stilte niet. Een sessie die loopt als de minuten op zijn, gaat gewoon door tot het eind.
 - Wat je al hebt blijft van jou: transcripten, samenvattingen, delen en exporteren gaan nooit op slot. Samenvattingen zijn gratis bij elk transcript.
 
 Twee aankopen, elk één keer betalen, geen abonnement:
 
-- **Band·je Onbeperkt**: transcriberen en dicteren zonder limiet.
+- **Band·je Onbeperkt**: transcriberen, dicteren en live transcriptie zonder limiet.
 - **Band·je Dicteren**: dicteren zonder limiet.
 
 Koop ze in **Instellingen… › Aankopen**, of kies **Koop Band·je Onbeperkt…** in het menu Band·je terwijl het venster open is. Zijn de gratis transcripties gebruikt, dan toont **Transcribeer** eerst Band·je Onbeperkt; een automatische transcriptie start dan niet, en de opname zegt dat.

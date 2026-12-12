@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Bandje
 
-/// iCloud not reachable while syncing is on (../specs/icloud-sync.md, "iCloud niet bereikbaar"):
+/// iCloud not reachable while syncing is on (specs/icloud-sync.md, "iCloud niet bereikbaar"):
 /// the window only says so when recordings were seen in iCloud before.
 struct ICloudUnreachableTests {
     @Test func reachableNeedsAccountAndContainer() {

@@ -381,6 +381,9 @@
 /* BandjeApp.swift | NL: %1$@ is al in gebruik door een andere app (fout %2$@). Dicteren kan via het menu, of kies een andere sneltoets. */
 "hotkey.dictate.taken" = "%1$@ est déjà utilisé par une autre app (erreur %2$@). Vous pouvez dicter depuis le menu, ou choisir un autre raccourci.";
 
+/* BandjeApp.swift | NL: %1$@ is al in gebruik door een andere app (fout %2$@). Live transcriptie kan via het menu, of kies een andere sneltoets. */
+"hotkey.live.taken" = "%1$@ est déjà utilisé par une autre app (erreur %2$@). Vous pouvez lancer la transcription en direct depuis le menu, ou choisir un autre raccourci.";
+
 /* BandjeApp.swift | NL: %1$@ is al in gebruik door een andere app (fout %2$@). Markeren kan via het menu, of kies een andere sneltoets. */
 "hotkey.mark.taken" = "%1$@ est déjà utilisé par une autre app (erreur %2$@). Vous pouvez marquer depuis le menu, ou choisir un autre raccourci.";
 
@@ -479,6 +482,39 @@
 
 /* Library.swift | NL: Gisteren */
 "library.yesterday" = "Hier";
+
+/* LiveTextView.swift | NL: De spraakmodellen worden nog gedownload. Live tekst start zodra ze klaar zijn. */
+"live.downloading" = "Les modèles vocaux sont encore en cours de téléchargement. Le texte en direct démarre dès qu’ils sont prêts.";
+
+/* LiveTextView.swift | NL: Luistert… */
+"live.listening" = "À l’écoute…";
+
+/* MainWindow.swift | NL: Neem ook op */
+"live.recordToo" = "Enregistrer aussi";
+
+/* LiveTextView.swift | NL: Tekstgrootte */
+"live.size" = "Taille du texte";
+
+/* LiveTextView.swift | NL: Groot */
+"live.size.large" = "Grand";
+
+/* LiveTextView.swift | NL: Normaal */
+"live.size.normal" = "Normal";
+
+/* LiveTextView.swift | NL: Klein */
+"live.size.small" = "Petit";
+
+/* LiveTextView.swift | NL: Extra groot */
+"live.size.xlarge" = "Très grand";
+
+/* MainWindow.swift | NL: Stop live tekst */
+"live.stop" = "Arrêter le texte en direct";
+
+/* BandjeApp.swift | NL: Live tekst gestopt */
+"live.stopped" = "Texte en direct arrêté";
+
+/* LiveTextView.swift | NL: Even geduld: Band·je transcribeert nog een opname */
+"live.waiting" = "Un instant : Band·je transcrit encore un enregistrement";
 
 /* RecordingView.swift | NL: Notitie toevoegen… */
 "marker.addNote" = "Ajouter une note…";
@@ -584,6 +620,15 @@
 
 /* BandjeApp.swift | NL: Verberg Band·je */
 "menu.hide" = "Masquer Band·je";
+
+/* BandjeApp.swift | NL: Live transcriptie */
+"menu.live" = "Transcription en direct";
+
+/* BandjeApp.swift | NL: Verberg live tekst */
+"menu.live.hide" = "Masquer le texte en direct";
+
+/* BandjeApp.swift | NL: Toon live tekst */
+"menu.live.show" = "Afficher le texte en direct";
 
 /* BandjeApp.swift | NL: Markeer dit moment */
 "menu.mark" = "Marquer ce moment";
@@ -729,6 +774,9 @@
 /* Store.swift | NL: Opnemen blijft gratis, en wat je al hebt blijft van jou. */
 "paywall.line.free" = "L’enregistrement reste gratuit, et ce que vous avez déjà reste à vous.";
 
+/* Store.swift | NL: Live transcriptie zonder limiet. */
+"paywall.line.live" = "Transcription en direct sans limite.";
+
 /* Store.swift | NL: Eén keer betalen, geen abonnement. Alles blijft op je Mac. */
 "paywall.line.once" = "Un seul paiement, sans abonnement. Tout reste sur votre Mac.";
 
@@ -828,6 +876,15 @@
 /* BandjeApp.swift | NL: Herstarten mislukt */
 "restart.failed" = "Échec du redémarrage";
 
+/* Shortcuts.swift | NL: Dicteren */
+"settings.dictation" = "Dictée";
+
+/* Shortcuts.swift | NL: Geluid bij starten en stoppen */
+"settings.dictation.sounds" = "Son au début et à la fin";
+
+/* Shortcuts.swift | NL: Een kort geluidje als Band·je begint te luisteren en als het stopt, ook bij live transcriptie. */
+"settings.dictation.sounds.note2" = "Un court son quand Band·je commence à écouter et quand il s’arrête, aussi pour la transcription en direct.";
+
 /* Shortcuts.swift | NL: Altijd in het Dock */
 "settings.dock" = "Toujours dans le Dock";
 
@@ -878,6 +935,15 @@
 
 /* Shortcuts.swift | NL: Zoals macOS */
 "settings.language.system" = "Comme macOS";
+
+/* Shortcuts.swift | NL: Live transcriptie */
+"settings.live" = "Transcription en direct";
+
+/* Shortcuts.swift | NL: Knop voor live transcriptie naast opnemen */
+"settings.live.button" = "Bouton de transcription en direct à côté d’Enregistrer";
+
+/* Shortcuts.swift | NL: Een kleinere knop rechts van de opnameknop in het venster. */
+"settings.live.button.note" = "Un bouton plus petit à droite du bouton d’enregistrement dans la fenêtre.";
 
 /* Shortcuts.swift | NL: Starten */
 "settings.login" = "Démarrage";
@@ -1017,6 +1083,9 @@
 /* Shortcuts.swift | NL: Klik op een sneltoets en druk de nieuwe combinatie, met ⌘, ⌃ of ⌥. Esc annuleert. */
 "shortcuts.hint" = "Cliquez sur un raccourci et tapez la nouvelle combinaison, avec ⌘, ⌃ ou ⌥. Échap annule.";
 
+/* Shortcuts.swift | NL: Live transcriptie */
+"shortcuts.live" = "Transcription en direct";
+
 /* Shortcuts.swift | NL: Markeer dit moment */
 "shortcuts.mark" = "Marquer ce moment";
 
@@ -1065,6 +1134,9 @@
 /* BandjeApp.swift | NL: Transcriberen… */
 "status.transcribing" = "Transcription…";
 
+/* BandjeApp.swift | NL: Wacht tot live transcriptie stopt */
+"status.waitingForLive" = "En attente de la fin de la transcription en direct";
+
 /* Recorder.swift | NL: Opnameapparaat maken */
 "step.createDevice" = "Création du périphérique d’enregistrement";
 
@@ -1094,6 +1166,15 @@
 
 /* Store.swift | NL: Nog %1$@ van %2$@ gratis transcripties */
 "store.left" = "Encore %1$@ transcriptions gratuites sur %2$@";
+
+/* Store.swift | NL: Nog %@ gratis minuten live transcriptie */
+"store.live.left" = "Encore %@ minutes de transcription en direct gratuites";
+
+/* Store.swift | NL: Je gratis minuten live transcriptie zijn op */
+"store.live.usedUp" = "Vos minutes gratuites de transcription en direct sont épuisées";
+
+/* Store.swift | NL: Met %@ gebruik je live transcriptie zonder limiet. */
+"store.live.usedUp.text" = "Avec %@, utilisez la transcription en direct sans limite.";
 
 /* Store.swift | NL: Prijs laden… */
 "store.loading" = "Chargement du prix…";
@@ -1280,6 +1361,9 @@
 
 /* MainWindow.swift | NL: Je kunt dit later toestaan. */
 "welcome.later" = "Vous pourrez l’autoriser plus tard.";
+
+/* MainWindow.swift | NL: Live transcriptie: wat er gezegd wordt, groot in beeld terwijl het gezegd wordt. Er wordt niets bewaard. */
+"welcome.live" = "Transcription en direct : ce qui est dit, en grand à l’écran pendant qu’on le dit. Rien n’est conservé.";
 
 /* MainWindow.swift | NL: Met liefde gemaakt door */
 "welcome.madeBy" = "Fait avec amour par";

@@ -77,7 +77,7 @@ selftest:
 
 selftest-quick:
 	$(MAKE) app
-	./scripts/selftest.sh static nomodels dictate memo help menu purchases micswitch leaks
+	./scripts/selftest.sh static nomodels dictate live record_live memo help menu purchases micswitch leaks
 
 # App Store 1.1.1 handoff and shared settings, live with two processes (~3 min, no audio). Builds
 # DEBUG variants of the App Store and the notarized code path into build/handoff/ (test bundle ids,

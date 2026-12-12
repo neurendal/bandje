@@ -574,6 +574,13 @@ actor Transcriber {
         }
     }
 
+    /// A live session on the cached `Voz` (one model in memory, spec live-transcription 8.3).
+    func liveFeedSession() throws -> any LiveSessionProtocol {
+        var configuration = Voz.LiveConfiguration()
+        configuration.updateInterval = LiveConfig.updateInterval
+        return VozLiveSession(try loadVoz().liveTranscriber(configuration: configuration))
+    }
+
     /// Transcribes `audio` into a transcript (not written). Cancellation is checked between
     /// pieces and before and after Who; a cancelled run throws `CancellationError`.
     func transcribe(_ audio: URL, title: String, speakers: Bool, markers: [Double],
@@ -719,6 +726,9 @@ final class Transcriptions {
     /// Jobs iOS stopped in the background (not cancelled by the user).
     private var expired: Set<URL> = []
 
+    /// A job is in Voz now: live text waits for it (spec live-transcription 13.1).
+    private(set) var usesVoz = false
+
     func phase(of folder: URL) -> Transcriber.Phase? { phases[folder.standardizedFileURL] }
     func isRunning(_ folder: URL) -> Bool { phase(of: folder) != nil }
     var isBusy: Bool { !phases.isEmpty }
@@ -853,8 +863,19 @@ final class Transcriptions {
             // when it appeared in the library).
             try await Playback.ensureDownloaded(audio, timeout: 3_600)
             try Task.checkCancellation()
-            var transcript = try await Transcriber.shared.transcribe(audio, title: title, speakers: speakers, markers: markers) { phase in
-                Task { @MainActor in Transcriptions.shared.update(folder, phase) }
+            // Voz serves one at a time: while live text is on, this job waits (spec live-transcription 13.1).
+            await LiveTranscription.shared.waitForVoz()
+            try Task.checkCancellation()
+            usesVoz = true
+            var transcript: Transcript
+            do {
+                transcript = try await Transcriber.shared.transcribe(audio, title: title, speakers: speakers, markers: markers) { phase in
+                    Task { @MainActor in Transcriptions.shared.update(folder, phase) }
+                }
+                endVoz()
+            } catch {
+                endVoz()
+                throw error
             }
             try Task.checkCancellation()
             transcript.recorded = recorded
@@ -883,6 +904,12 @@ final class Transcriptions {
             Diagnostics.log("transcription: failed, \(Diagnostics.code(error))")
         }
         await Library.shared.refresh(except: Recorder.shared.folder)
+    }
+
+    /// The job let go of Voz: live text that waited starts.
+    private func endVoz() {
+        usesVoz = false
+        LiveTranscription.shared.updateFeed()
     }
 
     private func update(_ folder: URL, _ phase: Transcriber.Phase) {

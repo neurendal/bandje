@@ -6,7 +6,7 @@
 #   scripts/mas.sh --dev      archive, export development-signed (with iCloud) and install in ~/Applications
 #   add --dirty to allow uncommitted changes
 #
-# Needs: Xcode > Settings > Accounts signed in with the Neurendal B.V. account (team KKWHW59YC3),
+# Needs: Xcode > Settings > Accounts signed in with the Neurendal B.V. account (team YOUR_TEAM_ID),
 # with a role that may create certificates. Xcode creates the App ID, the Apple Distribution and
 # Mac Installer Distribution certificates and the Mac App Store profile itself
 # (-allowProvisioningUpdates). Uploading also needs the app record in App Store Connect.
@@ -90,7 +90,7 @@ cat > "$OUT/ExportOptions.plist" <<PLIST
 <dict>
   <key>method</key><string>$METHOD</string>
   <key>destination</key><string>$DEST</string>
-  <key>teamID</key><string>KKWHW59YC3</string>
+  <key>teamID</key><string>YOUR_TEAM_ID</string>
   <key>signingStyle</key><string>automatic</string>
   <key>manageAppVersionAndBuildNumber</key><false/>
   <key>uploadSymbols</key><true/>

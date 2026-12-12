@@ -381,6 +381,9 @@
 /* BandjeApp.swift | NL: %1$@ is al in gebruik door een andere app (fout %2$@). Dicteren kan via het menu, of kies een andere sneltoets. */
 "hotkey.dictate.taken" = "%1$@ уже используется другим приложением (ошибка %2$@). Диктовать можно из меню, или выберите другое сочетание.";
 
+/* BandjeApp.swift | NL: %1$@ is al in gebruik door een andere app (fout %2$@). Live transcriptie kan via het menu, of kies een andere sneltoets. */
+"hotkey.live.taken" = "%1$@ уже используется другим приложением (ошибка %2$@). Живую расшифровку можно включить из меню, или выберите другое сочетание.";
+
 /* BandjeApp.swift | NL: %1$@ is al in gebruik door een andere app (fout %2$@). Markeren kan via het menu, of kies een andere sneltoets. */
 "hotkey.mark.taken" = "%1$@ уже используется другим приложением (ошибка %2$@). Отмечать можно из меню, или выберите другое сочетание.";
 
@@ -479,6 +482,39 @@
 
 /* Library.swift | NL: Gisteren */
 "library.yesterday" = "Вчера";
+
+/* LiveTextView.swift | NL: De spraakmodellen worden nog gedownload. Live tekst start zodra ze klaar zijn. */
+"live.downloading" = "Речевые модели ещё загружаются. Текст в реальном времени запустится, как только они будут готовы.";
+
+/* LiveTextView.swift | NL: Luistert… */
+"live.listening" = "Слушаю…";
+
+/* MainWindow.swift | NL: Neem ook op */
+"live.recordToo" = "Записывать тоже";
+
+/* LiveTextView.swift | NL: Tekstgrootte */
+"live.size" = "Размер текста";
+
+/* LiveTextView.swift | NL: Groot */
+"live.size.large" = "Крупный";
+
+/* LiveTextView.swift | NL: Normaal */
+"live.size.normal" = "Обычный";
+
+/* LiveTextView.swift | NL: Klein */
+"live.size.small" = "Маленький";
+
+/* LiveTextView.swift | NL: Extra groot */
+"live.size.xlarge" = "Очень крупный";
+
+/* MainWindow.swift | NL: Stop live tekst */
+"live.stop" = "Остановить живой текст";
+
+/* BandjeApp.swift | NL: Live tekst gestopt */
+"live.stopped" = "Живой текст остановлен";
+
+/* LiveTextView.swift | NL: Even geduld: Band·je transcribeert nog een opname */
+"live.waiting" = "Минутку: Band·je ещё расшифровывает запись";
 
 /* RecordingView.swift | NL: Notitie toevoegen… */
 "marker.addNote" = "Добавить заметку…";
@@ -584,6 +620,15 @@
 
 /* BandjeApp.swift | NL: Verberg Band·je */
 "menu.hide" = "Скрыть Band·je";
+
+/* BandjeApp.swift | NL: Live transcriptie */
+"menu.live" = "Живая расшифровка";
+
+/* BandjeApp.swift | NL: Verberg live tekst */
+"menu.live.hide" = "Скрыть живой текст";
+
+/* BandjeApp.swift | NL: Toon live tekst */
+"menu.live.show" = "Показать живой текст";
 
 /* BandjeApp.swift | NL: Markeer dit moment */
 "menu.mark" = "Отметить этот момент";
@@ -729,6 +774,9 @@
 /* Store.swift | NL: Opnemen blijft gratis, en wat je al hebt blijft van jou. */
 "paywall.line.free" = "Запись остаётся бесплатной, а то, что у вас уже есть, остаётся вашим.";
 
+/* Store.swift | NL: Live transcriptie zonder limiet. */
+"paywall.line.live" = "Живая расшифровка без ограничений.";
+
 /* Store.swift | NL: Eén keer betalen, geen abonnement. Alles blijft op je Mac. */
 "paywall.line.once" = "Одна оплата, без подписки. Всё остаётся на вашем Mac.";
 
@@ -828,6 +876,15 @@
 /* BandjeApp.swift | NL: Herstarten mislukt */
 "restart.failed" = "Не удалось перезапустить";
 
+/* Shortcuts.swift | NL: Dicteren */
+"settings.dictation" = "Диктовка";
+
+/* Shortcuts.swift | NL: Geluid bij starten en stoppen */
+"settings.dictation.sounds" = "Звук при начале и окончании";
+
+/* Shortcuts.swift | NL: Een kort geluidje als Band·je begint te luisteren en als het stopt, ook bij live transcriptie. */
+"settings.dictation.sounds.note2" = "Короткий звук, когда Band·je начинает слушать и когда останавливается, также при живой расшифровке.";
+
 /* Shortcuts.swift | NL: Altijd in het Dock */
 "settings.dock" = "Всегда в Dock";
 
@@ -878,6 +935,15 @@
 
 /* Shortcuts.swift | NL: Zoals macOS */
 "settings.language.system" = "Как в macOS";
+
+/* Shortcuts.swift | NL: Live transcriptie */
+"settings.live" = "Живая расшифровка";
+
+/* Shortcuts.swift | NL: Knop voor live transcriptie naast opnemen */
+"settings.live.button" = "Кнопка живой расшифровки рядом с записью";
+
+/* Shortcuts.swift | NL: Een kleinere knop rechts van de opnameknop in het venster. */
+"settings.live.button.note" = "Кнопка поменьше справа от кнопки записи в окне.";
 
 /* Shortcuts.swift | NL: Starten */
 "settings.login" = "Запуск";
@@ -1017,6 +1083,9 @@
 /* Shortcuts.swift | NL: Klik op een sneltoets en druk de nieuwe combinatie, met ⌘, ⌃ of ⌥. Esc annuleert. */
 "shortcuts.hint" = "Нажмите на сочетание и введите новое, с ⌘, ⌃ или ⌥. Esc отменяет.";
 
+/* Shortcuts.swift | NL: Live transcriptie */
+"shortcuts.live" = "Живая расшифровка";
+
 /* Shortcuts.swift | NL: Markeer dit moment */
 "shortcuts.mark" = "Отметить этот момент";
 
@@ -1065,6 +1134,9 @@
 /* BandjeApp.swift | NL: Transcriberen… */
 "status.transcribing" = "Расшифровка…";
 
+/* BandjeApp.swift | NL: Wacht tot live transcriptie stopt */
+"status.waitingForLive" = "Ждёт окончания живой расшифровки";
+
 /* Recorder.swift | NL: Opnameapparaat maken */
 "step.createDevice" = "Создание устройства записи";
 
@@ -1094,6 +1166,15 @@
 
 /* Store.swift | NL: Nog %1$@ van %2$@ gratis transcripties */
 "store.left" = "Осталось %1$@ из %2$@ бесплатных расшифровок";
+
+/* Store.swift | NL: Nog %@ gratis minuten live transcriptie */
+"store.live.left" = "Бесплатной живой расшифровки осталось: %@ мин";
+
+/* Store.swift | NL: Je gratis minuten live transcriptie zijn op */
+"store.live.usedUp" = "Бесплатные минуты живой расшифровки закончились";
+
+/* Store.swift | NL: Met %@ gebruik je live transcriptie zonder limiet. */
+"store.live.usedUp.text" = "С %@ живая расшифровка работает без ограничений.";
 
 /* Store.swift | NL: Prijs laden… */
 "store.loading" = "Загрузка цены…";
@@ -1280,6 +1361,9 @@
 
 /* MainWindow.swift | NL: Je kunt dit later toestaan. */
 "welcome.later" = "Это можно разрешить позже.";
+
+/* MainWindow.swift | NL: Live transcriptie: wat er gezegd wordt, groot in beeld terwijl het gezegd wordt. Er wordt niets bewaard. */
+"welcome.live" = "Живая расшифровка: то, что говорят, крупно на экране, пока это говорят. Ничего не сохраняется.";
 
 /* MainWindow.swift | NL: Met liefde gemaakt door */
 "welcome.madeBy" = "Сделано с любовью в";

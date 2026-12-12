@@ -166,6 +166,43 @@ final class DictationCapture: @unchecked Sendable {
     }
 }
 
+/// Optional sounds when dictation starts listening and when it stops (Settings › Sound, off by
+/// default; owner, 2026-12-09). Cancelling with Esc stays silent: nothing is pasted then.
+/// System sounds only, not Tink (marker) or Funk (paste yourself), which already mean something.
+/// The system-audio tap of a running recording excludes Band·je, so these never land on that side.
+enum DictationSound {
+    enum Event { case start, stop }
+
+    static let key = "dictationSounds"
+
+    static func isOn(in store: UserDefaults = Prefs.store) -> Bool { store.bool(forKey: key) }
+
+    /// The sound for `event`, nil when the setting is off.
+    static func sound(_ event: Event, in store: UserDefaults = Prefs.store) -> NSSound.Name? {
+        guard isOn(in: store) else { return nil }
+        switch event {
+        case .start: return "Pop"
+        case .stop: return "Bottle"
+        }
+    }
+
+    @MainActor static func play(_ event: Event) {
+        guard let name = sound(event) else { return }
+        NSSound(named: name)?.play()
+    }
+
+    /// Live text plays the same sounds (spec live-transcription 6.2), but only when started on its
+    /// own: toggled inside a recording the microphone would put the sound in the recording.
+    static func shouldPlayForLive(start: Bool, live: LiveMode, settingOn: Bool) -> Bool {
+        settingOn && live == .alone
+    }
+
+    @MainActor static func playForLive(_ event: Event, live: LiveMode) {
+        guard shouldPlayForLive(start: event == .start, live: live, settingOn: isOn()), let name = sound(event) else { return }
+        NSSound(named: name)?.play()
+    }
+}
+
 /// Puts dictated text on the clipboard and, in a build from source with the permission to post key
 /// events (listed under Accessibility), sends ⌘V to the frontmost app.
 ///

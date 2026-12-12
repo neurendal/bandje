@@ -1,6 +1,6 @@
 import Foundation
 
-// Ported from the iPhone app (bandje-ios Bandje/Transcription.swift); keep the two in step.
+// Ported from the iPhone app (ios/Bandje/Transcription.swift); keep the two in step.
 
 // MARK: - Display: turns and sentences (click to seek, follow playback)
 

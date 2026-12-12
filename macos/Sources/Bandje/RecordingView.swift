@@ -6,7 +6,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // The open recording in the Bandje window, ported from the iPhone's RecordingView, TranscriptBody,
-// TurnView, TranscriptSearchBar, SummaryBody and SpeakerNamingSheet (bandje-ios), adapted to the
+// TurnView, TranscriptSearchBar, SummaryBody and SpeakerNamingSheet (ios), adapted to the
 // Mac: jobs run in BandjeApp (Activity), summaries per template, sharing via the share sheet.
 
 struct RecordingView: View {

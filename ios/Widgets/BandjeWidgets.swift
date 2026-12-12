@@ -9,6 +9,7 @@ struct BandjeWidgets: WidgetBundle {
     var body: some Widget {
         RecordingLiveActivity()
         RecordControl()
+        LiveTranscribeControl()
     }
 }
 
@@ -183,5 +184,22 @@ struct RecordControl: ControlWidget {
     struct Provider: ControlValueProvider {
         var previewValue: Bool { false }
         func currentValue() async throws -> Bool { RecordingControl.isRecording }
+    }
+}
+
+/// Live transcribe from Control Centre, the Lock Screen or the Action button: opens Band·je on the
+/// live screen (`LiveTranscribeIntent`).
+struct LiveTranscribeControl: ControlWidget {
+    static let kind = "com.neurendal.bandje.live"
+
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: Self.kind) {
+            ControlWidgetButton(action: LiveTranscribeIntent()) {
+                Label("Live Transcribe", systemImage: "captions.bubble")
+            }
+            .tint(.red)
+        }
+        .displayName("Live Transcribe")
+        .description("Shows what is being said, large, in Bandje.")
     }
 }

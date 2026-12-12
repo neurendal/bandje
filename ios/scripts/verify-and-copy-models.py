@@ -48,7 +48,7 @@ def listed(directory):
             if name == ".DS_Store":
                 continue
             # The notarized Mac build downloads into the same folder and leaves this marker (the
-            # SHA-256 of the lock it verified against, ModelDownload.swift in bandje-mac/Direct).
+            # SHA-256 of the lock it verified against, ModelDownload.swift in the notarized Mac build).
             if base == directory and name == ".lock-sha256":
                 continue
             found.add(os.path.relpath(os.path.join(base, name), directory))

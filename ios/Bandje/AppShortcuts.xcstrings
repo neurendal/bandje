@@ -190,6 +190,101 @@
           }
         }
       }
+    },
+    "Live transcribe in ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Live transcribe in ${applicationName}",
+              "Show live text in ${applicationName}"
+            ]
+          }
+        },
+        "nl" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Live transcriptie in ${applicationName}",
+              "Toon live tekst in ${applicationName}"
+            ]
+          }
+        },
+        "de" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Live-Transkription in ${applicationName}",
+              "Live-Text in ${applicationName} zeigen"
+            ]
+          }
+        },
+        "fr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Transcription en direct dans ${applicationName}",
+              "Affiche le texte en direct dans ${applicationName}"
+            ]
+          }
+        },
+        "es" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Transcripción en directo en ${applicationName}",
+              "Muestra texto en directo en ${applicationName}"
+            ]
+          }
+        },
+        "it" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Trascrizione dal vivo in ${applicationName}",
+              "Mostra testo dal vivo in ${applicationName}"
+            ]
+          }
+        },
+        "pt" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Transcrição ao vivo no ${applicationName}",
+              "Mostrar texto ao vivo no ${applicationName}"
+            ]
+          }
+        },
+        "pl" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Transkrypcja na żywo w ${applicationName}",
+              "Pokaż tekst na żywo w ${applicationName}"
+            ]
+          }
+        },
+        "ru" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Живая расшифровка в ${applicationName}",
+              "Показать живой текст в ${applicationName}"
+            ]
+          }
+        },
+        "uk" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Жива розшифровка в ${applicationName}",
+              "Покажи живий текст у ${applicationName}"
+            ]
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -508,7 +508,7 @@ enum OutputLocation {
     }
 
     /// The recording folders in `dir`: subfolders that are not hidden, not reserved (Templates…) and
-    /// not a library folder (`.bandje-folder.json`, ../specs/folders.md).
+    /// not a library folder (`.bandje-folder.json`, specs/folders.md).
     static func recordingFolders(in dir: URL) -> [URL] {
         let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey],
                                                                   options: .skipsHiddenFiles)) ?? []

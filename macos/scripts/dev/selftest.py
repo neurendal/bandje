@@ -1100,6 +1100,303 @@ def test_concurrent():
     report("concurrent: marker during transcription on R > -45 dBFS", inside is not None and inside > -45, fmt(inside))
 
 
+# --- Live transcription (specs/live-transcription.md 8, 9, 11, 13) ------------------------
+
+LIVE_VOICES = ("nl_xander.wav", "nl_ellen.wav", "en_daniel.wav", "en_samantha.wav")
+SDD_DIR = os.path.join(ROOT, "build", "selftest-screenshots")
+
+
+def write_speech(name, layout, rate=48000):
+    """48 kHz 16-bit mono WAV in the staged fixture folder: `layout` is a list of ("speech", seconds),
+    ("silence", seconds) or ("noise", seconds, dBFS). Speech is the fixtures in turn, 1 s apart."""
+    out = array.array("h")
+    voices = [read_pcm16_mono(os.path.join(FIX, f))[0] for f in LIVE_VOICES]
+    turn = 0
+    for part in layout:
+        kind, seconds = part[0], part[1]
+        n = int(seconds * rate)
+        if kind == "speech":
+            chunk = array.array("h")
+            while len(chunk) < n:
+                chunk.extend(voices[turn % len(voices)])
+                chunk.extend(array.array("h", bytes(2 * rate)))
+                turn += 1
+            out.extend(chunk[:n])
+        elif kind == "silence":
+            out.extend(array.array("h", bytes(2 * n)))
+        else:  # steady noise at about part[2] dBFS RMS (a room, a fan): never words
+            amp = 32768 * 10 ** (part[2] / 20) * math.sqrt(3)
+            seed = 12345
+            noise = array.array("h", bytes(2 * n))
+            for i in range(n):
+                seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+                noise[i] = int((seed / 0x7FFFFFFF * 2 - 1) * amp)
+            out.extend(noise)
+    d = os.path.join(SELFTEST_DIR, "fixtures")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, name)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(out.tobytes())
+    return path
+
+
+VOZ_WARM = []
+
+
+def warm_voz():
+    """Loads Voz once in this run (a dictation of a fixture): the first load after a build takes
+    about 25 s (Core ML prepares the model for this Mac), after that about 1 s. Live text loads it
+    when it starts, so without this the first live test would spend its time loading."""
+    if VOZ_WARM:
+        return
+    VOZ_WARM.append(True)
+    t = time.time()
+    run(["open", "-W", "-n", APP, "--args", *LANG_ARGS, "--selftest-dictate", staged("nl_ellen.wav")])
+    print("  Voz warmed up in %.1f s" % (time.time() - t))
+
+
+def ps_sample(pid):
+    """(resident MB, CPU seconds) of a process from ps; None when it is gone."""
+    out = run(["ps", "-o", "rss=", "-o", "time=", "-p", str(pid)]).stdout.split()
+    if len(out) < 2:
+        return None
+    t = 0.0
+    for part in out[1].split(":"):
+        t = t * 60 + float(part)
+    return int(out[0]) / 1024.0, t
+
+
+def run_live(seconds, mic, extra=(), watch=None):
+    """--selftest-live: live text on its own through the app's controller, as Unlimited (the free
+    minutes never stop a selftest). Polls lsof and calls watch(t, pid) every 5 s while it runs.
+    Returns (last.json, sockets seen)."""
+    for f in ("state.json", "last.json"):
+        if os.path.exists(os.path.join(SELFTEST_DIR, f)):
+            os.remove(os.path.join(SELFTEST_DIR, f))
+    proc = subprocess.Popen(["open", "-W", "-n", APP, "--args", *LANG_ARGS, "-purchaseState", "unlimited",
+                             "--selftest-live", str(seconds), "--selftest-fake-mic", mic, *extra])
+    sockets, next_poll = False, 0
+    while proc.poll() is None:
+        s = read_json("state.json")
+        if s and s.get("state") == "live" and time.time() >= next_poll:
+            next_poll = time.time() + 5
+            if not no_network(s["pid"]):
+                sockets = True
+            if watch:
+                watch(s.get("t", 0), s["pid"])
+        time.sleep(0.5)
+    return read_json("last.json") or {}, sockets
+
+
+def selftest_listing():
+    """Everything under ~/Music/Bandje/selftest except this harness's own files."""
+    keep = []
+    for base, dirs, files in os.walk(SELFTEST_DIR):
+        rel = os.path.relpath(base, SELFTEST_DIR)
+        if rel.split(os.sep)[0] in ("fixtures", "live-alone", "live-flow", "purchase-gate", "templates"):
+            continue
+        keep += [os.path.join(rel, f) for f in files if f not in ("state.json", "last.json", ".DS_Store")
+                 and not f.startswith("snapshot-")]
+    return set(keep)
+
+
+def test_record_live():
+    """A recording with live text on (the record window's toggle): the fixture microphone's words
+    reach the live text, the recording drops nothing, no network sockets."""
+    warm_voz()
+    mic = write_speech("live-speech.wav", [("speech", 60)])
+    proc, state = start_recording(14, ["--live", "--selftest-fake-mic", mic])
+    if not state or state.get("state") != "recording":
+        proc.wait()
+        report("record_live: started", False, json.dumps(read_json("last.json")))
+        return
+    time.sleep(4)
+    report("record_live: no network sockets with live text on", no_network(state["pid"]))
+    proc.wait()
+    last = read_json("last.json") or {}
+    errs = last.get("errors", ["no last.json"])
+    report("record_live: no errors", not errs, "; ".join(errs))
+    if errs:
+        return
+    report("record_live: no dropped samples", last.get("droppedSamples") == 0, str(last.get("droppedSamples")))
+    report("record_live: live text from the fixture microphone", (last.get("liveCommitted") or 0) > 0,
+           "%s characters committed" % last.get("liveCommitted"))
+    report("record_live: live tap dropped nothing", last.get("liveDropped") == 0, str(last.get("liveDropped")))
+    check_m4a("record_live", last)
+
+
+def test_live_alone():
+    """Live transcriptie without a recording: words appear, no file anywhere, no network sockets."""
+    warm_voz()
+    mic = write_speech("live-speech.wav", [("speech", 60)])
+    before = selftest_listing()
+    t0 = time.time()
+    last, sockets = run_live(12, mic)
+    errs = last.get("errors", ["no last.json"])
+    report("live: no errors", last.get("mode") == "selftest-live" and not errs, "; ".join(errs))
+    report("live: Unlimited (-purchaseState unlimited), may start", last.get("mayStartLive") is True and last.get("storeActive") is True,
+           json.dumps({k: last.get(k) for k in ("mayStartLive", "storeActive")}))
+    report("live: ran alone, a capture without a file; off after ✕",
+           last.get("live") == "alone" and last.get("liveCapture") is True and last.get("liveAfterStop") == "off",
+           json.dumps({k: last.get(k) for k in ("live", "liveCapture", "liveAfterStop")}))
+    report("live: words from the fixture microphone", (last.get("liveCommitted") or 0) > 0,
+           "%s characters, first after %.1f s" % (last.get("liveCommitted"), last.get("firstTextAfter") or -1))
+    report("live: no file in its recordings folder", last.get("files") == [], json.dumps(last.get("files")))
+    report("live: nothing new in the selftest folder", selftest_listing() == before, str(selftest_listing() - before))
+    report("live: live tap dropped nothing", last.get("liveDropped") == 0, str(last.get("liveDropped")))
+    report("live: no network sockets", not sockets)
+    print("  live alone: %.1f s wall for 12 s of live text, CPU %.2f core" % (time.time() - t0, last.get("averageCPU", -1)))
+
+
+def test_rebuild_live():
+    """Live text across capture rebuilds (microphone gone, back): gaps filled, nothing dropped, the
+    live text goes on after the rebuild."""
+    warm_voz()
+    mic = write_speech("live-speech.wav", [("speech", 60)])
+    proc, state = start_recording(18, ["--live", "--selftest-fake-mic", mic, "--selftest-rebuild", "4:nomic,8:mic"])
+    if not state or state.get("state") != "recording":
+        proc.wait()
+        report("rebuild_live: started", False, json.dumps(read_json("last.json")))
+        return
+    proc.wait()
+    last = read_json("last.json") or {}
+    errs = last.get("errors", ["no last.json"])
+    report("rebuild_live: no errors", not errs, "; ".join(errs))
+    if errs:
+        return
+    report("rebuild_live: two rebuilds, gaps filled", len(last.get("rebuilds", [])) == 2 and last.get("gapFrames", 0) > 0,
+           "%d rebuilds, %d gap frames" % (len(last.get("rebuilds", [])), last.get("gapFrames", 0)))
+    report("rebuild_live: no dropped samples", last.get("droppedSamples") == 0, str(last.get("droppedSamples")))
+    at, end = last.get("liveCommittedAtRebuild"), last.get("liveCommitted") or 0
+    report("rebuild_live: live text goes on after the rebuild", isinstance(at, int) and end > at,
+           "%s characters at the second rebuild, %s at the end" % (at, end))
+
+
+def test_live_flow():
+    """The paths around live text, through the app's controller in one launch (spec 13, 6.2a): a
+    transcription running when live starts, dictation during live, ✕ with a job queued, Neem ook op,
+    then a job queued and Stop (everything ends, both are transcribed); Voz is never held by live
+    text and a job at once. Screenshots for the owner."""
+    warm_voz()
+    mic = write_speech("live-speech.wav", [("speech", 240)])
+    parts, total = alternating(turns=6)
+    job = make_stereo("live-flow-job.wav", [("nl_xander.wav", 0.3, 1.0)], parts, total)
+    before = selftest_listing()
+    for f in ("state.json", "last.json"):
+        if os.path.exists(os.path.join(SELFTEST_DIR, f)):
+            os.remove(os.path.join(SELFTEST_DIR, f))
+    proc = subprocess.Popen(["open", "-W", "-n", APP, "--args", *LANG_ARGS, "-purchaseState", "unlimited",
+                             "--selftest-live-flow", job, "--selftest-fake-mic", mic,
+                             "--selftest-dictate-sample", staged("nl_ellen.wav")])
+    sockets, polls = False, 0
+    while proc.poll() is None:
+        s = read_json("state.json")
+        if s and s.get("state") == "running":
+            polls += 1
+            if not no_network(s["pid"]):
+                sockets = True
+        time.sleep(1)
+    last = read_json("last.json") or {}
+    errs = last.get("errors", ["no last.json"])
+    report("live_flow: no errors, no alerts", last.get("mode") == "selftest-live-flow" and not errs, "; ".join(errs))
+    if last.get("mode") != "selftest-live-flow":
+        return
+    g = last.get
+    report("live_flow: a transcription running when live starts: live waits ('waiting'), its feed does not run",
+           g("jobRunningAtLiveStart") is True and g("sawWaiting") is True and g("feedRanDuringJob") is False,
+           json.dumps({k: g(k) for k in ("jobRunningAtLiveStart", "sawWaiting", "feedRanDuringJob", "jobSeconds")}))
+    report("live_flow: live text starts after the job ended, the job's transcript is written",
+           g("jobTranscript") is True and 0 <= g("listeningAfterJob", -1) < 10 and 0 <= g("firstTextAfterJob", -1) < 30,
+           "listening %.1f s, first text %.1f s after the job" % (g("listeningAfterJob", -1), g("firstTextAfterJob", -1)))
+    report("live_flow: dictation pauses live text, recognises, live text resumes and goes on",
+           g("livePausedForDictation") is True and g("feedRanDuringDictation") is False and g("dictationFinished") is True
+           and (g("dictatedCharacters") or 0) > 0 and g("liveResumedAfterDictation") is True and g("textAfterDictation") is True,
+           json.dumps({k: g(k) for k in ("livePausedForDictation", "feedRanDuringDictation", "dictatedCharacters",
+                                         "liveResumedAfterDictation", "textAfterDictation")}))
+    report("live_flow: the sidebar's buttons are hidden on the live screen (also while it records), back after ✕ and Stop",
+           g("sidebarButtonsOnLiveScreen") is False and g("sidebarButtonsWhileRecordingFromLive") is False
+           and g("sidebarButtonsAfterX") is True and g("sidebarButtonsAfterStop") is True,
+           json.dumps({k: g(k) for k in ("sidebarButtonsOnLiveScreen", "sidebarButtonsWhileRecordingFromLive",
+                                         "sidebarButtonsAfterX", "sidebarButtonsAfterStop")}))
+    report("live_flow: ✕ with a job queued behind live text: live text ends, the job runs, live text starts again",
+           g("queuedBehindLive") is True and g("liveAfterX") == "off" and g("jobAfterX") is True and g("textAgainAfterX") is True,
+           json.dumps({k: g(k) for k in ("queuedBehindLive", "liveAfterX", "jobAfterX", "textAgainAfterX")}))
+    report("live_flow: Neem ook op: a recording starts, live text goes on (still alone), nothing dropped",
+           g("recordingStarted") is True and g("textAfterRecordToo") is True and g("liveDuringRecording") == "alone"
+           and g("recordingDroppedSamples") == 0 and g("liveDroppedInRecording") == 0,
+           json.dumps({k: g(k) for k in ("recordingStarted", "committedAtSwitch", "textAfterRecordToo", "liveDuringRecording",
+                                         "recordingDroppedSamples", "liveDroppedInRecording")}))
+    report("live_flow: Stop during Neem ook op ends the recording and the live text; it and the queued job are transcribed",
+           g("liveAfterStop") == "off" and g("recordingAfterStop") is False and g("transcriptAfterStop") is True,
+           "%s, transcripts after %.1f s" % (g("recording"), g("transcriptAfterStopSeconds", -1)))
+    voz = g("voz") or {}
+    report("live_flow: Voz never held by live text and a job (or two jobs) at once",
+           voz.get("overlaps") == [] and (voz.get("counts") or {}).get("live", 0) >= 3
+           and (voz.get("counts") or {}).get("transcription", 0) >= 4 and (voz.get("counts") or {}).get("dictation", 0) >= 1,
+           "counts %s; overlaps %s" % (json.dumps(voz.get("counts")), "; ".join(voz.get("overlaps") or [])))
+    report("live_flow: no network sockets", not sockets and polls > 0, "%d polls" % polls)
+    report("live_flow: nothing written outside its own folder", selftest_listing() == before, str(selftest_listing() - before))
+    shots = g("shots") or []
+    os.makedirs(SDD_DIR, exist_ok=True)
+    for path in shots:
+        base = os.path.basename(path)[len("snapshot-"):]
+        name = base if base.startswith("live-") else "live-" + base
+        shutil.copyfile(path, os.path.join(SDD_DIR, name))
+    report("live_flow: screenshots (live screen, live screen recording, sidebar setting off/on; light and dark)",
+           len(shots) == 8, ", ".join(os.path.basename(p) for p in shots))
+    print("  Voz spans: " + "; ".join("%s %.1f-%.1f" % (sp["kind"], sp["start"], sp["end"]) for sp in voz.get("spans", [])))
+
+
+def live_memory(name, layout, early, late):
+    """Live text alone over `layout`: resident memory (ps) at `late` s at most 50 MB above `early` s,
+    average CPU (getrusage in the app over the run) at most one core."""
+    warm_voz()
+    mic = write_speech("live-%s.wav" % name, layout)
+    seconds = sum(p[1] for p in layout)
+    rss = {}
+
+    def watch(t, pid):
+        sample = ps_sample(pid)
+        if sample:
+            rss[t] = sample[0]
+
+    last, sockets = run_live(seconds, mic, watch=watch)
+    errs = last.get("errors", ["no last.json"])
+    report("%s: no errors" % name, last.get("mode") == "selftest-live" and not errs, "; ".join(errs))
+    if not rss:
+        report("%s: memory sampled" % name, False)
+        return
+
+    def at(t):
+        return rss[min(rss, key=lambda k: abs(k - t))]
+    growth = at(late) - at(early)
+    report("%s: resident memory at %d min at most 50 MB above %d min" % (name, late // 60, early // 60), growth <= 50,
+           "%.0f MB -> %.0f MB (%+.0f MB), max %.0f MB" % (at(early), at(late), growth, max(rss.values())))
+    report("%s: average CPU at most 1.0 core" % name, 0 <= last.get("averageCPU", 99) <= 1.0,
+           "%.2f core over %.0f s (%.0f CPU s)" % (last.get("averageCPU", -1), last.get("seconds", 0), last.get("cpuSeconds", 0)))
+    report("%s: words before and after the quiet stretch" % name, (last.get("liveCommitted") or 0) > 0, str(last.get("liveCommitted")))
+    report("%s: live tap dropped nothing, no network sockets" % name, last.get("liveDropped") == 0 and not sockets,
+           "%s dropped, sockets %s" % (last.get("liveDropped"), sockets))
+    print("  %s: rss every 60 s: %s" % (name, ", ".join("%.0f" % at(t) for t in range(0, int(seconds) + 1, 60))))
+    print("  %s: committed / CPU s every 10 s: %s" % (name, ", ".join("%d/%.0f" % (s.get("liveCommitted", 0), s.get("cpuSeconds", 0))
+                                                                 for s in last.get("samples", []))))
+
+
+def test_live_memory():
+    """The spike's failing case (spec 9, Results): 1 minute of speech, 8 minutes of silence, 1 minute
+    of speech, live text alone for 10 minutes."""
+    live_memory("live_memory", [("speech", 60), ("silence", 480), ("speech", 60)], 120, 600)
+
+
+def test_live_noise():
+    """As live_memory, but the quiet stretch is steady room noise above the silence gate (-45 dBFS,
+    no words): the held audio must stay bounded by restarting the session."""
+    live_memory("live_noise", [("speech", 30), ("noise", 150, -45), ("speech", 30)], 45, 210)
+
+
 def test_dictate():
     """M7: the dictation path (48 kHz mono -> resample -> Voz) on NL and EN fixtures, hotkeys registrable,
     nothing written next to the fixture."""
@@ -1249,6 +1546,9 @@ def test_purchases():
     report("purchases used: dictation doesn't start, the paywall shows",
            used.get("mayDictate") is False and used.get("dictationStarted") is False and used.get("dictationPaywall") is True,
            json.dumps(used))
+    report("purchases used: live transcription doesn't start, the Unlimited paywall shows",
+           used.get("mayStartLive") is False and used.get("liveStarted") is False and used.get("livePaywall") is True,
+           json.dumps(used))
     free = gate("free")
     report("purchases free: transcribing allowed (all %s free ones left), no paywall" % free.get("freeTranscriptions"),
            free.get("mayTranscribe") is True and isinstance(free.get("freeTranscriptions"), int)
@@ -1267,6 +1567,9 @@ def test_purchases():
     dictation = gate("dictation")
     report("purchases dictation only: dictation allowed",
            dictation.get("mayDictate") is True, json.dumps(dictation))
+    report("purchases free / unlimited / dictation only: live transcription may start (free minutes or Unlimited)",
+           free.get("mayStartLive") is True and unlimited.get("mayStartLive") is True and dictation.get("mayStartLive") is True,
+           json.dumps([free.get("mayStartLive"), unlimited.get("mayStartLive"), dictation.get("mayStartLive")]))
     none = gate(None)
     report("purchases: a build from source has no store, nothing limited",
            none.get("storeActive") is False and none.get("transcriptionStarted") is True and none.get("transcribePaywall") is False,
@@ -1302,7 +1605,7 @@ def test_leaks():
 # as DEBUG into build/handoff/ under a test bundle id; the other build is a stand-in menu bar app
 # (scripts/dev/handoff-stub.swift) with its own test bundle id. Both never touch the user's Band·je:
 # test suite instead of the App Group, a stand-in ~/Music/Bandje under selftest/, test shortcuts on
-# F16-F19 (never ⌃⌥⌘R/D/M), no StoreKit (-purchaseState), no models, no microphone (a stand-in
+# F13, F16-F19 (never ⌃⌥⌘R/D/M/L), no StoreKit (-purchaseState), no models, no microphone (a stand-in
 # recording). The user's own Band·je (App Store or notarized) is only looked at, never quit.
 
 HANDOFF_DIR = os.path.join(SELFTEST_DIR, "handoff")  # inside ~/Music: the sandboxed test app writes here
@@ -1319,7 +1622,7 @@ AS_ID = "je.bandje.selftest.appstore"
 STUB_ID = "je.bandje.selftest.direct"
 OLD_AS_ID = "je.bandje.selftest.appstore110"  # a stand-in App Store 1.1.0 (does not hand over)
 OLD_STUB_APP = os.path.join(HANDOFF_APPS, "AppStore110Stub.app")
-DIRECT_APP = os.path.join(HANDOFF_APPS, "BandjeDirectTest.app")
+DIRECT_APP = os.path.join(HANDOFF_APPS, "BandjeNotarizedTest.app")
 DIRECT_ID = "je.bandje.selftest.directbuild"
 DIRECT_DIR = os.path.join(HANDOFF_DIR, "direct")
 DIRECT_SUITE = "je.bandje.selftest.suite.direct"
@@ -1327,8 +1630,8 @@ NOBODY_ID = "je.bandje.selftest.nobody"
 TEST_SUITE = "je.bandje.selftest.suite"
 REAL_IDS = ("com.neurendal.bandje", "je.bandje.mac")
 CCO = 4096 | 2048 | 256  # ⌃⌥⌘ as Carbon modifiers
-F16, F17, F18, F19, F15 = 106, 64, 79, 80, 113
-TEST_KEYS = {"record": [F16, CCO], "dictate": [F17, CCO], "mark": [F18, CCO]}
+F16, F17, F18, F19, F15, F13 = 106, 64, 79, 80, 113, 105
+TEST_KEYS = {"record": [F16, CCO], "dictate": [F17, CCO], "mark": [F18, CCO], "live": [F13, CCO]}
 _handoff = {"seq": {}, "built": None, "direct": None}
 
 
@@ -1557,7 +1860,7 @@ def is_released(s):
 
 
 def is_taken_back(s, keys=TEST_KEYS, mark=False):
-    want = {"record": keys["record"], "dictate": keys["dictate"]}
+    want = {"record": keys["record"], "dictate": keys["dictate"], "live": keys["live"]}
     if mark:
         want["mark"] = keys["mark"]
     return s.get("released") is False and s.get("statusItemVisible") is True and s.get("registered") == want
@@ -1594,7 +1897,7 @@ def test_handoff():
         except OSError:
             pass
     run(["open", "-n", "-g", AS_APP, "--args", "--selftest-handoff", HANDOFF_DIR, "--selftest-suite",
-         "KKWHW59YC3.je.bandje.shared", "--selftest-music-dir", HANDOFF_MUSIC])
+         "YOUR_TEAM_ID.je.bandje.shared", "--selftest-music-dir", HANDOFF_MUSIC])
     time.sleep(2)
     report("handoff safety: refuses the real App Group suite", as_state() is None and not pids_of(AS_ID),
            "state written" if as_state() else "")
@@ -1768,7 +2071,7 @@ def test_handoff():
 
 def direct_build():
     """The notarized build's code path (DIRECT) as DEBUG under a test bundle id, without signing by
-    Xcode (ad-hoc, sandboxed), without the App Group and without Sparkle's feed: Direct/project.yml
+    Xcode (ad-hoc, sandboxed), without the App Group and without Sparkle's feed: its private project.yml
     with build settings from the command line, its own Info.plist and derived data in build/handoff/."""
     if _handoff["direct"] is not None:
         return _handoff["direct"]
@@ -1779,7 +2082,7 @@ def direct_build():
     if not handoff_build():
         return False
     if not os.path.exists(os.path.join(ROOT, "Direct", "project.yml")):
-        skip("handoff direct", "no Direct/ here (the notarized build's sources are private)")
+        skip("handoff direct", "the notarized build's sources are private (not in this repo)")
         return False
     if not shutil.which("xcodegen"):
         skip("handoff direct: build", "xcodegen missing")
@@ -1841,7 +2144,7 @@ def test_handoff_direct():
         return as_launch(base_seed(), other=other, app=DIRECT_APP, d=DIRECT_DIR, suite=DIRECT_SUITE)
 
     def holds(s):
-        return s is not None and s.get("registered") == {"record": TEST_KEYS["record"], "dictate": TEST_KEYS["dictate"]}
+        return s is not None and s.get("registered") == {"record": TEST_KEYS["record"], "dictate": TEST_KEYS["dictate"], "live": TEST_KEYS["live"]}
 
     def again(s):
         return (s or {}).get("registeredAgain", 0)
@@ -2073,7 +2376,9 @@ def test_sharedprefs():
 def main():
     tests = sys.argv[1:] or ["static", "record", "lr", "outputdir", "rebuild", "kill", "diskfull",
                              "nomodels", "transcribe", "crosstalk", "english",
-                             "group", "room", "onevoice", "memo", "nowho", "concurrent", "dictate", "languages", "summary", "help", "menu", "purchases", "micswitch", "handoff", "handoff-direct", "sharedprefs", "leaks"]
+                             "group", "room", "onevoice", "memo", "nowho", "concurrent", "dictate", "languages", "summary", "help", "menu", "purchases", "micswitch",
+                             "live", "record_live", "rebuild_live", "live_flow", "live_noise", "live_memory",
+                             "handoff", "handoff-direct", "sharedprefs", "leaks"]
     for t in tests:
         {"static": test_static, "record": test_record, "lr": test_lr, "long": test_long,
          "outputdir": test_outputdir, "rebuild": test_rebuild, "kill": test_kill,
@@ -2081,7 +2386,8 @@ def main():
          "crosstalk": test_crosstalk, "english": test_english, "group": test_group, "room": test_room,
          "onevoice": test_onevoice, "memo": test_memo, "nowho": test_nowho,
          "concurrent": test_concurrent, "dictate": test_dictate, "languages": test_languages, "summary": test_summary, "help": test_help, "menu": test_menu, "purchases": test_purchases, "micswitch": test_micswitch, "handoff": test_handoff,
-         "handoff-direct": test_handoff_direct, "sharedprefs": test_sharedprefs, "leaks": test_leaks}[t]()
+         "handoff-direct": test_handoff_direct, "live": test_live_alone, "record_live": test_record_live,
+         "rebuild_live": test_rebuild_live, "live_flow": test_live_flow, "live_memory": test_live_memory, "live_noise": test_live_noise, "sharedprefs": test_sharedprefs, "leaks": test_leaks}[t]()
     failed = [r for r in results if not r[1]]
     # Repeat what failed at the end and keep the whole run: a flaky check stays findable when only
     # the last lines were read.

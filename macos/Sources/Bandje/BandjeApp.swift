@@ -23,6 +23,8 @@ var privacyLine: String {
 final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var recordItem: NSMenuItem!
+    /// Live transcriptie, or during a recording Toon/Verberg live tekst (spec live-transcription 6.2).
+    private var liveItem: NSMenuItem!
     private var elapsedItem: NSMenuItem!
     /// "Markeer dit moment", only while recording (specs/markers.md 4).
     private var markItem: NSMenuItem!
@@ -32,6 +34,26 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var currentItem: NSMenuItem!
     private var recorder: Recorder?
     private var timer: Timer?
+    /// Live text (spec live-transcription; `LiveSession.swift`). The window reads it from Activity.
+    private var live: LiveMode = .off { didSet { Activity.shared.live = live } }
+    /// The capture without a file while live text runs on its own (no recording).
+    private var liveRecorder: Recorder?
+    /// Drains the live tap of `liveRecorder` or of the running recording.
+    private var liveFeed: LiveFeed?
+    /// Updates from an older feed (before "Neem ook op" or Stop) are ignored.
+    private var liveFeedGeneration = 0
+    /// The feed was started once (after a pause it is resumed), and whether it listens now.
+    private var liveFeedStarted = false
+    private var liveFeedRunning = false
+    /// The free live minutes: what the current feed fed so far was noted (`Store.noteLive`).
+    private var liveMeter = LiveMeter()
+    /// A stopped or paused feed still finishing with Voz (its final pass): no job or dictation uses
+    /// Voz until it is done (spec 8.3). Chained: each waits for the one before.
+    private var liveVozHold: Task<Void, Never>?
+    private var liveVozHoldID = 0
+    private var liveMeterTimer: Timer?
+    /// A recording is on its way (its Task awaits permissions): no capture for live text alone now.
+    private var recordingStarting = false
     /// Free space on the running recording's disk, measured off the main thread every
     /// `DiskSpace.checkInterval` (nil: unknown); `diskChecking` while a measurement runs.
     private var recordingFreeBytes: Int64?
@@ -87,6 +109,8 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var dictateItem: NSMenuItem!
     /// "Nog 5 gratis minuten dicteren": quiet, under Start dicteren, only while few free minutes are left.
     private var dictationFreeItem: NSMenuItem!
+    /// "Nog 5 gratis minuten live transcriptie" under Live transcriptie, while few are left.
+    private var liveFreeItem: NSMenuItem!
     /// A finished dictation passed the free warning point; said once Band·je is idle again.
     private var dictationWarningDue = false
     /// Until when "⌘V" shows next to the cassette after a dictation that wasn't pasted (`updateClock`).
@@ -134,7 +158,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var helpItem: NSMenuItem!
     /// Submenu Recente opnames: the recent recordings with a transcript, and Andere….
     private var chooseMenu: NSMenu!
-    /// Folders in the menu bar menu and in the main menu (../specs/folders.md 5): filled when opened.
+    /// Folders in the menu bar menu and in the main menu (specs/folders.md 5): filled when opened.
     private var foldersMenu: NSMenu!
     /// The status menu's Mappen item: hidden while there are no folders (spec 5).
     private var foldersItem: NSMenuItem!
@@ -212,7 +236,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // registered (no alert). Both: follow the other build's launches and quits.
         watchOtherBuild()
         #endif
-        let shortcutProblem = registerShortcuts(Shortcut.record, Shortcut.dictate, Shortcut.mark, tryMark: false)
+        let shortcutProblem = registerShortcuts(Shortcut.record, Shortcut.dictate, Shortcut.mark, Shortcut.live, tryMark: false)
         let otherBuild = false
         if let problem = shortcutProblem, !otherBuild {
             showAlert(tr("hotkey.taken.title", "Sneltoets niet beschikbaar"), problem)
@@ -231,8 +255,11 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Activity.shared.restart = { self.restart() }
         Activity.shared.setSync = { on in self.setSync(on) }
         Activity.shared.level = { self.recorder?.stats.level ?? 0 }
+        Activity.shared.toggleLive = { self.toggleLive() }
+        Activity.shared.recordFromLive = { self.recordFromLive() }
+        Activity.shared.stopLive = { self.stopLive() }
         Library.shared.isBusy = { folder in self.isBusy(folder) }
-        Library.shared.runningRecording = { self.recorder?.url.deletingLastPathComponent() }
+        Library.shared.runningRecording = { self.recorder?.url?.deletingLastPathComponent() }
         NotificationCenter.default.addObserver(forName: .bandjeWindowVisibility, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { self.updateDockPolicy() }
         }
@@ -334,6 +361,9 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Once, before the first recording: the law on recording conversations differs per country and
     /// use; the user is responsible for telling the other participants. Returns false on Cancel.
     private func confirmRecordingNotice() -> Bool {
+        #if DEBUG
+        if LiveAppSelftest.isOn { return true }
+        #endif
         guard !Prefs.store.bool(forKey: "recordingNoticeShown") else { return true }
         NSApp.activate()
         let alert = NSAlert()
@@ -484,6 +514,8 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         Playback.player.saveNow()  // P15
+        // Live text since the last 30 s note counts too (spec 8.5); the capture ends with the process.
+        if LivePolicy.notesLiveOnQuit(live: live) { noteLiveMinutes() }
         guard let rec = recorder else { return }
         rec.stop()
         MarkerFile.drainNow()  // the flags set just before quitting
@@ -491,7 +523,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // fails or the process is killed, the .caf is offered for conversion at the next launch.
         // Converted: finished like any recording (else a folder in the staging folder that is still
         // marked `recording` would never move to iCloud).
-        if let m4a = try? AudioExport.convertToM4A(rec.url) { OutputLocation.finishMeta(m4a.deletingLastPathComponent()) }
+        if let caf = rec.url, let m4a = try? AudioExport.convertToM4A(caf) { OutputLocation.finishMeta(m4a.deletingLastPathComponent()) }
     }
 
     /// The menu, in four groups: the two actions with their status lines, the recordings,
@@ -520,6 +552,9 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         markItem = item(tr("menu.mark", "Markeer dit moment"), #selector(markMoment))
         markItem.indentationLevel = 1
         markItem.isHidden = true
+        liveItem = item(Self.liveTitle(recording: false, live: .off), #selector(liveFromMenu))
+        liveFreeItem = status()
+        liveFreeItem.isHidden = true
         dictateItem = item(tr("menu.dictate.start", "Start dicteren"), #selector(dictateFromMenu))
         dictationFreeItem = status()
         dictationFreeItem.isHidden = true
@@ -618,6 +653,13 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return (dictation != nil, Paywall.isShown)
     }
 
+    /// `--selftest-gate`: Live transcriptie from the menu, only called when the gate stops it
+    /// before the microphone (the free live minutes are used up).
+    func liveForSelftest() -> (started: Bool, paywall: Bool) {
+        startLiveAlone()
+        return (live != .off, Paywall.isShown)
+    }
+
     /// `--selftest-snapshot menu-open`: these device names instead of the real ones, and no
     /// paste-permission item (website screenshots of the menu).
     static var snapshotDevices: (String, String)?
@@ -673,6 +715,9 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             foldersItem.isHidden = Library.shared.folders.isEmpty
             namingItem.title = unnamed > 0 ? tr("menu.nameSpeakers.count", "Benoem sprekers… (%@ zonder naam)", "\(unnamed)")
                                            : tr("menu.nameSpeakers", "Benoem sprekers…")
+            let fewLive = Store.fewLiveMinutesLeft
+            liveFreeItem.isHidden = fewLive == nil
+            liveFreeItem.title = fewLive.map(Store.liveMinutesLeftText) ?? ""
             let few = Store.fewDictationMinutesLeft
             dictationFreeItem.isHidden = few == nil
             dictationFreeItem.title = few.map(Store.dictationMinutesLeftText) ?? ""
@@ -781,6 +826,9 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var micWarningShown = false
 
     private func checkMicrophone(_ rec: Recorder, elapsed: TimeInterval) {
+        #if DEBUG
+        if LiveAppSelftest.isOn { return } // the fake microphone; no modal warning in a selftest
+        #endif
         guard !micWarningShown, recorder === rec else { return }
         let device = Recorder.inputDevice()
         let lidOff = Recorder.lidClosed() && Recorder.isBuiltIn(device)
@@ -826,6 +874,9 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// the check sees silence until it is answered: then (and after an earlier "allowed", against a
     /// fluke) Band·je checks again for a while before it warns.
     private func checkSystemAudio(_ rec: Recorder) {
+        #if DEBUG
+        if LiveAppSelftest.isOn { return }
+        #endif
         let before = Permissions.systemAudio
         Task {
             var allowed = await SystemAudioCheck.run()
@@ -874,13 +925,15 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Markeren is registered only while recording (`updateMarkShortcut`); `tryMark` (Settings)
     /// registers it a moment to find out whether another app has it, as the others are checked.
     @discardableResult
-    private func registerShortcuts(_ record: Shortcut, _ dictate: Shortcut, _ mark: Shortcut, tryMark: Bool = true) -> String? {
+    private func registerShortcuts(_ record: Shortcut, _ dictate: Shortcut, _ mark: Shortcut, _ live: Shortcut,
+                                   tryMark: Bool = true) -> String? {
         #if APPSTORE
         if handoff.released {
             // Handed off: keep the choice for when they are taken back, register nothing now.
             if Shortcut.record != record { Shortcut.record = record }
             if Shortcut.dictate != dictate { Shortcut.dictate = dictate }
             if Shortcut.mark != mark { Shortcut.mark = mark }
+            if Shortcut.live != live { Shortcut.live = live }
             updateMenu()
             return nil
         }
@@ -888,6 +941,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Hotkey.unregister(.record)
         Hotkey.unregister(.dictate)
         Hotkey.unregister(.mark)
+        Hotkey.unregister(.live)
         var problems: [String] = []
         let r = Hotkey.register(.record, key: record.keyCode, modifiers: record.modifiers,
                                 pressed: { [weak self] in self?.toggleRecording() })
@@ -901,6 +955,10 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 released: { [weak self] in self?.dictateKeyReleased() })
         if d == noErr { if Shortcut.dictate != dictate { Shortcut.dictate = dictate } } else {
             problems.append(tr("hotkey.dictate.taken", "%1$@ is al in gebruik door een andere app (fout %2$@). Dicteren kan via het menu, of kies een andere sneltoets.", dictate.display, "\(d)"))
+        }
+        let l = Hotkey.register(.live, key: live.keyCode, modifiers: live.modifiers, pressed: { [weak self] in self?.toggleLive() })
+        if l == noErr { if Shortcut.live != live { Shortcut.live = live } } else {
+            problems.append(tr("hotkey.live.taken", "%1$@ is al in gebruik door een andere app (fout %2$@). Live transcriptie kan via het menu, of kies een andere sneltoets.", live.display, "\(l)"))
         }
         if tryMark || isRecordingNow {
             let m = Hotkey.register(.mark, key: mark.keyCode, modifiers: mark.modifiers, pressed: { [weak self] in self?.markMoment() })
@@ -996,13 +1054,13 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || (pasteHintUntil.map { $0 > Date() } ?? false)
         guard let released = handoff.update() else { return }
         if released {
-            for id in [Hotkey.ID.record, .dictate, .mark] { Hotkey.unregister(id) }
+            for id in [Hotkey.ID.record, .dictate, .mark, .live] { Hotkey.unregister(id) }
             dictatePressedAt = nil
             statusItem?.isVisible = false
             handoffLog.notice("shortcuts released")
         } else {
             statusItem?.isVisible = true
-            registerShortcuts(Shortcut.record, Shortcut.dictate, Shortcut.mark, tryMark: false)
+            registerShortcuts(Shortcut.record, Shortcut.dictate, Shortcut.mark, Shortcut.live, tryMark: false)
             updateMarkShortcut()
             handoffLog.notice("shortcuts taken back")
         }
@@ -1013,7 +1071,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func openSettings(tab: Int?) {
         SettingsWindow.show(
-            apply: { [weak self] record, dictate, mark in self?.registerShortcuts(record, dictate, mark) },
+            apply: { [weak self] record, dictate, mark, live in self?.registerShortcuts(record, dictate, mark, live) },
             chooseFolder: { [weak self] reset in self?.chooseFolder(reset: reset) ?? false },
             restart: { [weak self] in self?.restart() },
             setSync: { [weak self] on in self?.setSync(on) ?? ICloudSync.isOn },
@@ -1041,7 +1099,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func turnSyncOn() -> Bool {
         guard ICloudSync.availability == .available, let documents = ICloudSync.documents else { return false }
         let local = OutputLocation.localDirectory
-        // Library folders too (../specs/folders.md); an empty folder alone also counts.
+        // Library folders too (specs/folders.md); an empty folder alone also counts.
         let folders = OutputLocation.allRecordingFolders(in: local)
         let hasFolders = !OutputLocation.folderDirectories(in: local).isEmpty
         var move = false
@@ -1241,9 +1299,10 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         #if DEBUG
-        if HandoffSelftest.isOn {
+        if HandoffSelftest.isOn || LiveAppSelftest.isOn {
             // A stand-in dictation: the slot is taken (busy), no microphone, no models; a release
             // finds nothing captured, as one released before the microphone started.
+            // `--selftest-live-flow`: the release "heard" `LiveAppSelftest.dictationSamples`.
             dictation = DictationCapture()
             updateMenu()
             return
@@ -1277,6 +1336,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             guard dictation === capture else { return } // stopped while the microphone was starting
             dictationLog.notice("start: listening")
+            DictationSound.play(.start)
             Hotkey.register(.dictateReturn, key: kVK_Return, pressed: {
                 dictationLog.notice("stop: Return")
                 self.finishDictation(paste: true)
@@ -1308,6 +1368,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for id in [Hotkey.ID.dictateReturn, .dictateEnter, .dictateEscape] { Hotkey.unregister(id) }
         #if DEBUG
         if HandoffSelftest.isOn { return nil }  // the stand-in never touched the microphone
+        if LiveAppSelftest.isOn { return LiveAppSelftest.dictationSamples.map { ($0.samples, $0.rate, "selftest") } }
         #endif
         let (samples, rate) = capture.stop() // also when it never started: the start may still be running
         guard rate > 0 else { return nil } // released before the microphone started
@@ -1326,6 +1387,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateMenu()
             return
         }
+        DictationSound.play(.stop) // the microphone is off: the sound is not in what it heard
         let seconds = rate > 0 ? Double(samples.count) / rate : 0
         dictationLog.notice("finish: \(String(format: "%.1f", seconds)) s of audio, paste \(paste)")
         guard Double(samples.count) > rate * 0.3 else {
@@ -1358,6 +1420,8 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             var text = ""
             var failure: String?
+            // Live text paused for this dictation: its final pass first (Voz serves one at a time).
+            await liveVozFree()
             do {
                 text = try await Task.detached(priority: .userInitiated) {
                     try await Transcriber.shared.dictate(samples, rate: rate)
@@ -1374,6 +1438,10 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             dictationLog.notice("recognize: \(text.count) characters")
             guard !text.isEmpty else { NSSound.beep(); return }
+            #if DEBUG
+            // Never pasted into whatever app is in front during a selftest; only its length.
+            if LiveAppSelftest.isOn { LiveAppSelftest.dictatedCharacters = text.count; return }
+            #endif
             let outcome = await Paste.deliver(Self.withTrailingSpace(text), paste: paste)
             dictationLog.notice("deliver: \(outcome.rawValue)")
             // Secure input: the text is on the clipboard; a sound says "paste it yourself" without
@@ -1400,7 +1468,13 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// The menu, the shortcut and the selftest: a new recording goes to the top of the library.
-    @objc private func toggleRecording() { startOrStopRecording(intoFolder: nil) }
+    /// With live text on its own and no recording it is "Neem ook op" (spec 6.2a).
+    @objc private func toggleRecording() {
+        switch LivePolicy.recordButtonAction(live: live, isRecording: recorder != nil) {
+        case .recordFromLive: recordFromLive()
+        case .startRecording, .stopRecording: startOrStopRecording(intoFolder: nil)
+        }
+    }
 
     /// `intoFolder`: the library folder open in the window, for its record button (folders.md 10.4).
     private func startOrStopRecording(intoFolder folderName: String?) {
@@ -1417,7 +1491,15 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         guard confirmRecordingNotice() else { return }
+        // Live text on its own: its capture without a file stops; the recording's capture takes
+        // over (spec 13.2: a short gap in the live text). Not started: the live capture comes back.
+        endLiveCapture()
+        recordingStarting = true
         Task {
+            defer {
+                recordingStarting = false
+                if recorder == nil { startLiveCapture() }
+            }
             guard await Permissions.microphoneAllowed() else {
                 appLog.notice("recording: not started, no microphone permission")
                 showAlert(tr("record.notStarted", "Opname niet gestart"), Permissions.microphoneDenied)
@@ -1467,9 +1549,11 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 // P7: the recording would take in the player's sound; it stays paused afterwards.
                 Playback.player.pause(reason: .recordingStarted)
+                endLiveCapture() // one capture at a time, also if one started during the awaits above
                 try rec.start()
                 appLog.notice("recording: started" + (folderName == nil ? "" : " in a folder") + ", system audio \(systemAudio)")
                 recorder = rec
+                if live == .alone { attachLiveFeed(to: rec.liveTap) }
                 recordingFreeBytes = free
                 diskCheckedAt = Date()
                 recordingMarks = Markers()
@@ -1489,6 +1573,237 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: Live text (spec live-transcription 6.2, 8, 13)
+
+    /// The menu item's title: Live transcriptie, or during a recording Toon/Verberg live tekst.
+    static func liveTitle(recording: Bool, live: LiveMode) -> String {
+        guard recording else { return tr("menu.live", "Live transcriptie") }
+        return live == .off ? tr("menu.live.show", "Toon live tekst") : tr("menu.live.hide", "Verberg live tekst")
+    }
+
+    /// The transcription status while queued jobs wait for live text to end (spec 13.1).
+    static var waitingForLive: String { tr("status.waitingForLive", "Wacht tot live transcriptie stopt") }
+
+    @objc private func liveFromMenu() { toggleLive() }
+
+    /// Live transcribe (menu, shortcut, the window's toggle): on its own without a recording,
+    /// during a recording the toggle.
+    private func toggleLive() {
+        if recorder != nil { toggleLiveInRecording() } else if live != .off { stopLive() } else { startLiveAlone() }
+    }
+
+    /// Live text without a recording: a capture without a file and a feed (spec 8.4).
+    func startLiveAlone() {
+        guard live == .off, recorder == nil else { return }
+        // The free live minutes are used up: the paywall, nothing starts (spec 8.5).
+        guard Store.mayStartLive else { Paywall.show(.transcribe); return }
+        // Before the capture starts, so the microphone does not hear it (no recording runs).
+        DictationSound.playForLive(.start, live: .alone)
+        live = .alone
+        Activity.shared.liveText = LiveText()
+        startLiveCapture()
+        updateMenu()
+        MainWindow.show() // the live text is in the window
+    }
+
+    /// During a recording: live text on (the recorder's tap, enabled by the feed) or off.
+    func toggleLiveInRecording() {
+        guard let rec = recorder else { return }
+        guard live == .off else { stopLive(); return }
+        guard Store.mayStartLive else { Paywall.show(.transcribe); return }
+        live = .inRecording
+        Activity.shared.liveText = LiveText()
+        attachLiveFeed(to: rec.liveTap)
+        updateMenu()
+    }
+
+    /// "Neem ook op": a recording from now on; the live text runs on (`startOrStopRecording` ends
+    /// the capture without a file and gives the feed the recording's tap). `live` stays `.alone`.
+    func recordFromLive() {
+        guard live == .alone, recorder == nil else { return }
+        startOrStopRecording(intoFolder: nil)
+    }
+
+    /// ✕: live text ends. A transcription that waited for it starts now. With the free live minutes
+    /// used up during the session, a message says so afterwards (`usedUpMessage`: not when quitting,
+    /// nor after an error, which has its own message).
+    func stopLive(usedUpMessage: Bool = true) {
+        guard live != .off else { return }
+        let was = live
+        endLiveCapture()
+        // After the capture stopped; not while a recording runs (its microphone would hear it).
+        if recorder == nil { DictationSound.playForLive(.stop, live: was) }
+        live = .off
+        Activity.shared.liveText = nil
+        updateMenu()
+        runNextTranscription()
+        // After the session, never during it (spec 8.5); out of the caller's flow (Stop, ✕).
+        if usedUpMessage, Store.liveUsedUp {
+            Task { @MainActor in Store.showLiveUsedUp() }
+        }
+    }
+
+    /// The capture without a file for live text on its own: at the start, and back when a recording
+    /// started from it did not start. The same permissions and checks as a recording, no file (spec 13.2).
+    private func startLiveCapture() {
+        guard mayStartLiveCapture else { return }
+        Task {
+            let micAllowed = await Permissions.microphoneAllowed()
+            guard mayStartLiveCapture else { return } // stopped, or a recording started meanwhile
+            guard micAllowed else {
+                liveFailed(Permissions.microphoneDenied)
+                return
+            }
+            if Permissions.systemAudio != .allowed {
+                _ = await SystemAudioCheck.runAllowingPrompt(patience: .seconds(Permissions.systemAudio == .denied ? 0 : 30))
+                guard mayStartLiveCapture else { return }
+            }
+            let rec = Recorder(url: nil)
+            rec.onFailure = { [weak rec] message in
+                MainActor.assumeIsolated { // delivered on the main queue
+                    guard let rec, self.liveRecorder === rec else { return }
+                    self.liveFailed(message)
+                }
+            }
+            // As for a recording (P7): the capture would take in the player's sound.
+            Playback.player.pause(reason: .recordingStarted)
+            do {
+                try rec.start()
+            } catch {
+                liveFailed(error.localizedDescription)
+                return
+            }
+            liveRecorder = rec
+            attachLiveFeed(to: rec.liveTap)
+        }
+    }
+
+    private var mayStartLiveCapture: Bool {
+        LivePolicy.mayStartLiveCapture(live: live, recordingStartingOrRunning: recordingStarting || recorder != nil,
+                                       liveCaptureRunning: liveRecorder != nil)
+    }
+
+    /// An error in the live path (capture, permission, model): live text ends and frees Voz, a
+    /// recording goes on (spec 8.1); the reason is shown like a stopped recording's.
+    private func liveFailed(_ message: String, logged: Bool = false) {
+        guard live != .off else { return }
+        if !logged { liveLog.notice("unavailable") }
+        if LivePolicy.afterLiveFailure(live: live) == .off { stopLive(usedUpMessage: false) } // a transcription that waited starts
+        showAlert(tr("live.stopped", "Live tekst gestopt"), message)
+    }
+
+    /// A new feed on `tap` (a new capture): the text shown so far stays.
+    private func attachLiveFeed(to tap: LiveTap) {
+        guard live != .off, let text = Activity.shared.liveText else { return }
+        detachLiveFeed()
+        text.newFeed()
+        let generation = liveFeedGeneration
+        liveFeed = LiveFeed(tap: tap, onUpdate: { [weak self] committed, tentative in
+            guard let self, self.liveFeedGeneration == generation else { return }
+            Activity.shared.liveText?.apply(committed: committed, tentative: tentative)
+        }, onState: { [weak self] state in
+            guard let self, self.liveFeedGeneration == generation else { return }
+            if LivePolicy.endsLive(on: state), case .unavailable(let message) = state {
+                self.liveFailed(message, logged: true) // the feed logged it
+            } else {
+                Activity.shared.liveText?.state = state
+            }
+        })
+        liveMeter = LiveMeter()
+        let meterTimer = Timer(timeInterval: LiveMeter.noteEvery, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.noteLiveMinutes() }
+        }
+        RunLoop.main.add(meterTimer, forMode: .common)
+        liveMeterTimer = meterTimer
+        updateLiveFeed()
+    }
+
+    /// Notes what the feed fed since the last note as free live minutes (only counts; the session
+    /// runs on past the allowance). At the warning point a quiet line in the live text, no alert.
+    private func noteLiveMinutes() {
+        guard let feed = liveFeed else { return }
+        let seconds = liveMeter.take(fed: feed.secondsFed)
+        guard seconds > 0, Store.noteLive(seconds) else { return }
+        showLiveMinutesNotice()
+    }
+
+    /// "Nog 5 gratis minuten live transcriptie" at the top of the live text for a few seconds.
+    private func showLiveMinutesNotice() {
+        guard let text = Activity.shared.liveText, let few = Store.fewLiveMinutesLeft else { return }
+        let notice = Store.liveMinutesLeftText(few)
+        text.notice = notice
+        Task { @MainActor [weak text] in
+            try? await Task.sleep(for: .seconds(5))
+            if let text, text.notice == notice { text.notice = nil }
+        }
+    }
+
+    private func detachLiveFeed() {
+        noteLiveMinutes()
+        liveMeterTimer?.invalidate()
+        liveMeterTimer = nil
+        if let feed = liveFeed {
+            // What the feed fed until its stop was handled (ticks queued before it) counts too.
+            let meter = liveMeter
+            holdVoz {
+                await feed.stopAndWait()
+                var rest = meter
+                let seconds = rest.take(fed: feed.secondsFed)
+                if seconds > 0 { await MainActor.run { _ = Store.noteLive(seconds) } }
+            }
+        }
+        liveFeed = nil
+        liveFeedGeneration += 1
+        liveFeedStarted = false
+        liveFeedRunning = false
+    }
+
+    /// Voz stays live text's until `release` (a feed's stop or pause, awaited) is done; then a job
+    /// that waited starts. `stop()`/`pause()` only queue the command, so without this a job could
+    /// start while the feed's final pass still runs. Never longer than `VozHold.timeout`: a queued
+    /// job must not get stuck behind a pass that does not end (Voz's own lock still serialises).
+    private func holdVoz(until release: @escaping @Sendable () async -> Void) {
+        let previous = liveVozHold
+        liveVozHoldID += 1
+        let id = liveVozHoldID
+        liveVozHold = Task {
+            await previous?.value
+            if !(await VozHold.wait(release)) { liveLog.notice("hold timeout") }
+            guard liveVozHoldID == id else { return } // a later hold takes over
+            liveVozHold = nil
+            runNextTranscription()
+        }
+    }
+
+    /// Returns once no stopped or paused feed holds Voz any more (dictation awaits it).
+    private func liveVozFree() async {
+        while let hold = liveVozHold { await hold.value }
+    }
+
+    /// Ends the feed and the capture without a file (a recording's capture is left alone).
+    private func endLiveCapture() {
+        detachLiveFeed()
+        liveRecorder?.stop()
+        liveRecorder = nil
+    }
+
+    /// Starts, pauses or resumes the feed: Voz serves one at a time (spec 8.3). A transcription in
+    /// progress finishes first (live text waits, saying so); dictation pauses live text (13.4).
+    private func updateLiveFeed() {
+        guard live != .off, let feed = liveFeed else { return }
+        let dictating = (dictation != nil || dictationBusy) && LivePolicy.dictationPausesLive(live: live)
+        let mayRun = transcribing == nil && !dictating
+        if mayRun, !liveFeedRunning {
+            liveFeedRunning = true
+            if liveFeedStarted { feed.resume() } else { liveFeedStarted = true; feed.start() }
+        } else if !mayRun, liveFeedRunning {
+            liveFeedRunning = false
+            holdVoz { await feed.pauseAndWait() }
+        }
+        if transcribing != nil, !liveFeedStarted { Activity.shared.liveText?.state = .waiting }
+    }
+
+
     // MARK: Markers (specs/markers.md)
 
     /// ⌃⌥⌘M is Band·je's only while recording: outside a recording another app may use it.
@@ -1507,9 +1822,8 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         #endif
-        guard let rec = recorder, rec.startDate != nil else { NSSound.beep(); return }
+        guard let rec = recorder, rec.startDate != nil, let folder = rec.url?.deletingLastPathComponent() else { NSSound.beep(); return }
         let time = Double(rec.framesWritten) / FileWriter.fileSampleRate
-        let folder = rec.url.deletingLastPathComponent()
         MarkerFile.changeLater(in: folder, { $0.add(at: time) }, failed: { NSSound.beep() })
         recordingMarks.add(at: time)  // within a second of the last flag: that one (Markers.mergeDistance)
         Activity.shared.recordingMarkers = recordingMarks.count
@@ -1523,13 +1837,16 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         rec.stop()
         recorder = nil
+        // Stop ends everything: the live text too, also when it was started on its own (spec
+        // 6.2a). The transcription after Stop waits only for the feed's final pass (`holdVoz`).
+        if LivePolicy.afterStopRecording(live: live) == .off { stopLive() }
         updateMarkShortcut()
         timer?.invalidate()
         timer = nil
         lastRecording = rec.url
         latestFolderStale = true
         updateMenu()
-        let caf = rec.url
+        guard let caf = rec.url else { return }
         finishing += 1
         Task {
             defer { finishing -= 1 }
@@ -1599,7 +1916,10 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Instellingen › Transcriptie › Transcribeer automatisch (on by default).
     static var autoTranscribe: Bool {
-        Prefs.store.object(forKey: "autoTranscribe") == nil || Prefs.store.bool(forKey: "autoTranscribe")
+        #if DEBUG
+        if LiveAppSelftest.isOn { return true } // whatever this build's own setting says
+        #endif
+        return Prefs.store.object(forKey: "autoTranscribe") == nil || Prefs.store.bool(forKey: "autoTranscribe")
     }
 
     /// Transcriptions run one at a time at low priority; a recording can start at any moment and
@@ -1662,7 +1982,13 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func runNextTranscription() {
-        guard transcribing == nil, !transcriptionQueue.isEmpty else { return }
+        // While live text is on, Voz is its own: queued jobs wait until it ends (spec 13.1), and
+        // until a stopped feed's final pass is done.
+        guard Self.nextJob(queue: transcriptionQueue, running: transcribing != nil, live: live,
+                           liveHoldsVoz: liveVozHold != nil) != nil else {
+            if live != .off { updateMenu() } // the menu says the job waits for live text
+            return
+        }
         guard Transcriber.modelsPresent() else {
             appLog.error("transcription: not started, speech models missing")
             transcriptionQueue.removeAll()
@@ -1767,7 +2093,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             announceDone(tr("done.transcript", "Transcript klaar: %@", recordingName(of: json)), json: json)
             LibraryWatcher.shared.changed()
         }
-        updateMenu()
+        updateMenu() // also starts live text that waited for this job (updateLiveFeed)
         runNextTranscription()
     }
 
@@ -1798,7 +2124,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The main menu's Samenvatten (hidden without Apple Intelligence).
     private static var summariesMenuItem: NSMenuItem?
     /// The main menu's Archief › Start opname and Start dicteren, kept in step with the menu bar menu.
-    private static var fileMenuItems: (record: NSMenuItem, dictate: NSMenuItem)?
+    private static var fileMenuItems: (record: NSMenuItem, live: NSMenuItem, dictate: NSMenuItem)?
     /// The app menu's Buy items (App Store build).
     private static var storeItems: (unlimited: NSMenuItem, dictation: NSMenuItem)?
 
@@ -1858,10 +2184,12 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Transcribeer bestand… (⌘O) as in the menu bar menu (owner, 2026-11-12); their titles and
         // shortcuts follow it in `updateMenu`.
         let record = it(tr("menu.record.start", "Start opname"), #selector(BandjeApp.toggleRecording), "")
+        let live = it(liveTitle(recording: false, live: .off), #selector(BandjeApp.liveFromMenu), "")
         let dictate = it(tr("menu.dictate.start", "Start dicteren"), #selector(BandjeApp.dictateFromMenu), "")
-        fileMenuItems = (record, dictate)
+        fileMenuItems = (record, live, dictate)
         submenu(tr("menu.file", "Archief"), [
             record,
+            live,
             dictate,
             it(tr("menu.transcribeFile", "Transcribeer bestand…"), #selector(BandjeApp.transcribeFile), "o"),
             .separator(),
@@ -1869,7 +2197,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .separator(),
             it(tr("window.print", "Druk af…"), #selector(BandjeApp.printTranscript), "p"),
         ])
-        // Folders (../specs/folders.md 5): New Folder…, then the folders; filled when opened.
+        // Folders (specs/folders.md 5): New Folder…, then the folders; filled when opened.
         // ⇧⌘N is there before the menu is first opened (the delegate fills the rest).
         submenu(tr("menu.folders", "Mappen"), [it(tr("folder.new.menu", "Nieuwe map…"), #selector(BandjeApp.newFolderFromMenu), "N", [.command, .shift])])
         mainFoldersMenu = main.items.last?.submenu
@@ -1999,7 +2327,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         chooseMenu.addItem(other)
     }
 
-    /// "Ook Band·je op je iPhone of iPad?" (../specs/folders.md 1): once, a little after launch,
+    /// "Ook Band·je op je iPhone of iPad?" (specs/folders.md 1): once, a little after launch,
     /// with iCloud sync on and recordings there; not over the welcome. Remembered in `Prefs.store`
     /// under `UpdateNotice.key` ("shownUpdateOtherDevices120"), shared by the App Store and direct builds.
     private func showUpdateNoticeSoon() {
@@ -2281,6 +2609,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.addButton(withTitle: tr("quit.recording.stop", "Stop opname en Band·je"))
             alert.addButton(withTitle: tr("button.cancel", "Annuleer"))
             guard alert.runModal() == .alertFirstButtonReturn, let rec = recorder else { return .terminateCancel }
+            stopLive(usedUpMessage: false)
             stopRecording(rec)
             quitWhenSaved()
             return .terminateLater
@@ -2330,9 +2659,9 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Every `DiskSpace.checkInterval`: the free space on the recording's disk, measured off the main
     /// thread (on a nearly full disk macOS can take a while to answer). The next tick acts on it.
     private func checkDiskSpace(_ rec: Recorder) {
-        guard !diskChecking, Date().timeIntervalSince(diskCheckedAt) >= DiskSpace.checkInterval else { return }
+        guard !diskChecking, Date().timeIntervalSince(diskCheckedAt) >= DiskSpace.checkInterval,
+              let folder = rec.url?.deletingLastPathComponent() else { return }
         diskChecking = true
-        let folder = rec.url.deletingLastPathComponent()
         Task {
             let free = await Task.detached(priority: .utility) { Recorder.freeBytes(for: folder) }.value
             diskChecking = false
@@ -2354,11 +2683,13 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #if APPSTORE
         applyHandoff()
         #endif
+        // Every change of dictation and transcription passes here: live text pauses or resumes.
+        updateLiveFeed()
         // The window reads the same state.
         let window = Activity.shared
         window.isRecording = recorder != nil
-        window.recordingTitle = recorder?.url.deletingLastPathComponent().lastPathComponent
-        window.recordingFolder = recorder.flatMap { OutputLocation.folderName(of: $0.url.deletingLastPathComponent()) }
+        window.recordingTitle = recorder?.url?.deletingLastPathComponent().lastPathComponent
+        window.recordingFolder = recorder.flatMap { $0.url.flatMap { OutputLocation.folderName(of: $0.deletingLastPathComponent()) } }
         window.recordingStarted = recorder?.startDate
         window.transcribing = transcribing
         window.transcriptionStatus = transcriptionStatus
@@ -2388,9 +2719,11 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             currentItem.title = tr("menu.current.none", "Nog geen opname")
         }
-        transcribeItem.isHidden = transcribing == nil
-        transcribeItem.title = transcriptionStatus
-        transcribeItem.subtitle = transcriptionHint
+        // A transcription waiting because live text is on says so where a running one shows (13.1).
+        let waitsForLive = transcribing == nil && !transcriptionQueue.isEmpty && live != .off
+        transcribeItem.isHidden = transcribing == nil && !waitsForLive
+        transcribeItem.title = waitsForLive ? Self.waitingForLive : transcriptionStatus
+        transcribeItem.subtitle = waitsForLive ? nil : transcriptionHint
         summaryStatusItem.isHidden = !summarizing
         summarizeItem.isHidden = !Self.summariesAvailable
         Self.summariesMenuItem?.isHidden = !Self.summariesAvailable
@@ -2406,9 +2739,16 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         (recordItem.keyEquivalent, recordItem.keyEquivalentModifierMask) = Shortcut.record.menuKey
         (dictateItem.keyEquivalent, dictateItem.keyEquivalentModifierMask) = Shortcut.dictate.menuKey
         (markItem.keyEquivalent, markItem.keyEquivalentModifierMask) = Shortcut.mark.menuKey
-        if let (fileRecord, fileDictate) = Self.fileMenuItems {
+        liveItem.title = Self.liveTitle(recording: recording, live: live)
+        // On its own it is a mode: a check mark while it runs (pressing it again stops it).
+        liveItem.state = !recording && live != .off ? .on : .off
+        (liveItem.keyEquivalent, liveItem.keyEquivalentModifierMask) = Shortcut.live.menuKey
+        if let (fileRecord, fileLive, fileDictate) = Self.fileMenuItems {
             fileRecord.title = recordItem.title
             (fileRecord.keyEquivalent, fileRecord.keyEquivalentModifierMask) = Shortcut.record.menuKey
+            fileLive.title = liveItem.title
+            fileLive.state = liveItem.state
+            (fileLive.keyEquivalent, fileLive.keyEquivalentModifierMask) = Shortcut.live.menuKey
             fileDictate.title = dictateItem.title
             fileDictate.isEnabled = dictateItem.isEnabled
             (fileDictate.keyEquivalent, fileDictate.keyEquivalentModifierMask) = Shortcut.dictate.menuKey
@@ -2424,6 +2764,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var activity: [String] = []
         if recording { activity.append(tr("a11y.recording", "Band·je neemt op") + " · " + elapsedItem.title) }
         if transcribing != nil { activity += [transcriptionStatus] + [transcriptionHint].compactMap { $0 } }
+        if waitsForLive { activity.append(Self.waitingForLive) }
         if summarizing { activity.append(summaryStatusItem.title) }
         statusItem.button?.toolTip = activity.isEmpty ? "Bandje" : activity.joined(separator: "\n")
     }
@@ -2638,6 +2979,7 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showAlert(_ title: String, _ text: String) {
         #if DEBUG
         if HandoffSelftest.isOn { HandoffSelftest.alerts.append(title + " | " + text); return }
+        if LiveAppSelftest.isOn { LiveAppSelftest.alerts.append(title + " | " + text); return }
         #endif
         NSApp.activate()
         let alert = NSAlert()
@@ -2646,6 +2988,49 @@ final class BandjeApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.runModal()
     }
 }
+
+#if DEBUG
+/// `--selftest-live`, `--selftest-live-flow` (`LiveAppSelftest`): the live text controller as the
+/// window, the menu and the shortcuts drive it, with the app's own captures (fake microphone) and Voz.
+extension BandjeApp {
+    /// What `applicationDidFinishLaunching` sets up that live text, recording and transcription use.
+    func prepareLiveSelftest() {
+        Store.start()
+        setUpStatusItem()
+        Activity.shared.toggleRecording = { self.startOrStopRecording(intoFolder: $0) }
+        Activity.shared.mark = { self.markMoment() }
+        Activity.shared.level = { self.recorder?.stats.level ?? 0 }
+        Activity.shared.toggleLive = { self.toggleLive() }
+        Activity.shared.recordFromLive = { self.recordFromLive() }
+        Activity.shared.stopLive = { self.stopLive() }
+        Library.shared.isBusy = { folder in self.isBusy(folder) }
+        Library.shared.runningRecording = { self.recorder?.url?.deletingLastPathComponent() }
+    }
+
+    /// The record button and Stop (⌃⌥⌘R).
+    func toggleRecordingForSelftest() { startOrStopRecording(intoFolder: nil) }
+    /// ⌃⌥⌘D pressed (a stand-in capture), and released with Return.
+    func startDictationForSelftest() { startDictation() }
+    func finishDictationForSelftest() { finishDictation(paste: false) }
+
+    var liveSelftestState: [String: Any] {
+        var state: [String: Any] = [
+            "live": "\(live)", "feedRunning": liveFeedRunning, "feedStarted": liveFeedStarted,
+            "liveCapture": liveRecorder != nil, "recording": recorder != nil,
+            "transcribing": transcribing != nil, "queued": transcriptionQueue.count,
+            "dictating": dictation != nil || dictationBusy,
+            "sidebarButtons": LivePolicy.showsSidebarButtons(live: live, isRecording: recorder != nil),
+            "vozHeldByStoppedFeed": liveVozHold != nil,
+            "liveState": Activity.shared.liveText.map { "\($0.state)" } ?? "none",
+            "liveCommitted": Activity.shared.liveText?.totalCharacters ?? 0,
+            "liveDropped": (liveRecorder ?? recorder)?.liveTap.dropped ?? 0,
+            "droppedSamples": recorder?.droppedSamples ?? 0,
+        ]
+        if let url = recorder?.url { state["recordingPath"] = url.path }
+        return state
+    }
+}
+#endif
 
 #if DEBUG
 /// `--selftest-handoff` (`HandoffSelftest`): the state the live tests check, and their commands.
@@ -2676,15 +3061,15 @@ extension BandjeApp {
         case "record":
             toggleRecording()
         case "press":
-            let id: Hotkey.ID = ["record": .record, "dictate": .dictate, "mark": .mark][cmd["id"] as? String ?? ""] ?? .record
+            let id: Hotkey.ID = ["record": .record, "dictate": .dictate, "mark": .mark, "live": .live][cmd["id"] as? String ?? ""] ?? .record
             selftestPressed.append(Hotkey.selftestPress(id))
         case "release":
-            let id: Hotkey.ID = ["record": .record, "dictate": .dictate, "mark": .mark][cmd["id"] as? String ?? ""] ?? .record
+            let id: Hotkey.ID = ["record": .record, "dictate": .dictate, "mark": .mark, "live": .live][cmd["id"] as? String ?? ""] ?? .record
             selftestPressed.append(Hotkey.selftestRelease(id))
         case "set-shortcuts":
             // As Settings › Shortcuts applies them.
             let problem = registerShortcuts(shortcut("record", Shortcut.record), shortcut("dictate", Shortcut.dictate),
-                                            shortcut("mark", Shortcut.mark))
+                                            shortcut("mark", Shortcut.mark), shortcut("live", Shortcut.live))
             if let problem { HandoffSelftest.alerts.append("settings: " + problem) }
         case "paste-hint":
             showPasteHint()
@@ -2697,7 +3082,8 @@ extension BandjeApp {
 
     private func handoffSelftestState() -> [String: Any] {
         let names: [UInt32: String] = [Hotkey.ID.record.rawValue: "record", Hotkey.ID.dictate.rawValue: "dictate",
-                                       Hotkey.ID.mark.rawValue: "mark", Hotkey.ID.dictateReturn.rawValue: "dictateReturn",
+                                       Hotkey.ID.mark.rawValue: "mark", Hotkey.ID.live.rawValue: "live",
+                                       Hotkey.ID.dictateReturn.rawValue: "dictateReturn",
                                        Hotkey.ID.dictateEnter.rawValue: "dictateEnter", Hotkey.ID.dictateEscape.rawValue: "dictateEscape"]
         var registered: [String: [Int]] = [:]
         for (id, keys) in Hotkey.selftestKeys { registered[names[id] ?? "\(id)"] = keys }

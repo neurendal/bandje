@@ -524,7 +524,7 @@ final class LibraryTests {
     }
 
     /// The iPhone writes the same key for the same recording, so neither redoes the other's cover
-    /// (bandje-ios `CoverArt.key`; change both together).
+    /// (ios `CoverArt.key`; change both together).
     @Test func coverKeyMatchesTheIPhone() {
         // FNV-1a of "Planning|3|3" and "Planning|3|green|3", base 36 (the iPhone's formula).
         #expect(CoverArt.key(title: "Planning", duration: 2.6, color: .red) == "cem01iczal30")

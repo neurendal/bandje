@@ -17,7 +17,7 @@ struct Recording: Identifiable, Hashable {
     var color: TapeColor = .red
     /// Seconds marked with the flag while recording (iPhone).
     var markers: [Double] = []
-    /// The library folder it is in (`<root>/<folderName>/<title>/`), nil at the top (../specs/folders.md).
+    /// The library folder it is in (`<root>/<folderName>/<title>/`), nil at the top (specs/folders.md).
     var folderName: String? = nil
     var id: URL { folder }
 }
@@ -241,7 +241,7 @@ final class Library {
             ?? audio.sorted { $0.lastPathComponent < $1.lastPathComponent }.first
     }
 
-    /// A recording's length (as on the iPhone, ../specs/icloud-sync.md): the audio's own when it is
+    /// A recording's length (as on the iPhone, specs/icloud-sync.md): the audio's own when it is
     /// on this Mac (opening audio that is still in iCloud would download it), else `duration` in
     /// `.bandje.json`, else the transcript's, else 0. The audio comes first so the `RecordingID` of
     /// a local recording stays what it was (the transcript's length is the same audio's).
@@ -428,7 +428,7 @@ final class Library {
         await refresh()
     }
 
-    // MARK: Library folders (../specs/folders.md)
+    // MARK: Library folders (specs/folders.md)
 
     /// Where folders can be: the staging folder (sync on, recordings not in iCloud yet) and the
     /// recordings folder.

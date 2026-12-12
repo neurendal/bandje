@@ -83,12 +83,26 @@ Skrótu można używać na dwa sposoby:
 - **Naciśnij krótko** ⌃⌥⌘D: Band·je słucha, aż naciśniesz Return albo ponownie ⌃⌥⌘D. Sam Return nie jest wysyłany do aplikacji.
 - **Przytrzymaj** ⌃⌥⌘D: Band·je słucha, dopóki trzymasz klawisze, i umieszcza tekst w schowku, gdy je puścisz.
 
-Naciśnij Esc, aby anulować. Gdy Band·je słucha, ikona na pasku menu robi się pomarańczowa, a obok widać czas. Jedno dyktowanie może trwać do pięciu minut; w ostatnich 30 sekundach czas miga.
+Naciśnij Esc, aby anulować. Gdy Band·je słucha, ikona na pasku menu robi się pomarańczowa, a obok widać czas. Jedno dyktowanie może trwać do pięciu minut; w ostatnich 30 sekundach czas miga. Chcesz to słyszeć? Włącz **Dźwięk przy starcie i zatrzymaniu** w [Ustawieniach](#settings) › Dźwięk: krótki dźwięk, gdy Band·je zaczyna słuchać i gdy przestaje (nie przy anulowaniu).
 
 ### Wklejanie
 Po dyktowaniu tekst jest w schowku, a obok kasety na chwilę pojawia się ⌘V. Naciśnij ⌘V, aby wkleić go tam, gdzie jest kursor. Tekst zostaje w schowku, dopóki nie skopiujesz czegoś innego, więc możesz wkleić go też później lub w kilku miejscach.
 
 Nic, co dyktujesz, nie jest zapisywane.
+
+## Transkrypcja na żywo {#live}
+Zobacz dużym drukiem, co się mówi, w chwili gdy to mówią.
+
+Transkrypcja na żywo pokazuje słowa na ekranie, dużym drukiem, gdy ktoś mówi: pomoc dla osób słabosłyszących i niesłyszących oraz dla każdego, kto chce śledzić rozmowę. Dzieje się to na Twoim Macu, jak wszystko w Band·je.
+
+- Uruchom ją przez **Transkrypcja na żywo** w menu na pasku menu, pod Nagrywaj, albo naciśnij ⌃⌥⌘L. Skrót zmienisz w [Ustawieniach](#settings) › Skróty. Wolisz przycisk? Włącz w Ustawieniach **Przycisk transkrypcji na żywo obok nagrywania**: mniejszy przycisk po prawej od przycisku nagrywania w oknie.
+- **Nic nie jest zapisywane.** Bez nagrania tekst znika, gdy zamkniesz widok przyciskiem ✕. Zapisywane jest tylko nagranie, które sam uruchomisz, i po Stop dostaje zwykłą transkrypcję.
+- **Nagrywaj też** (czerwony przycisk) uruchamia nagranie, a tekst na żywo zostaje. Podczas nagrywania u góry widać kasetę i zegar. **Stop** kończy nagranie i tekst na żywo.
+- Podczas nagrywania możesz też pokazać tekst: kliknij dymek obok Stop (albo **Pokaż tekst na żywo** w menu) i ukryj go tym samym przyciskiem.
+- **Rozmiar tekstu** (aA) zmniejsza lub zwiększa tekst.
+- Nie ma wyboru języka: Band·je sam rozpoznaje język. Zna 25 języków; przy każdym innym tekst jest bez sensu.
+- Dźwięki dyktowania w [Ustawieniach](#settings) › Dźwięk rozbrzmiewają też przy starcie i końcu tekstu na żywo.
+- **Za darmo:** łącznie 15 minut na urządzenie; liczy się tylko czas, gdy Band·je słyszy dźwięk (mowę, ale też szum lub muzykę), nie cisza. Gdy zostaje 5 minut, Band·je o tym mówi; gdy się skończą, komunikat pojawia się po sesji. Band·je Bez limitu ([Band·je Bez limitu](#purchases)) nie ma limitu. Potrzebuje modeli mowy, tak jak transkrypcja.
 
 ## Podsumowania {#summaries}
 Band·je może podsumować rozmowę w wybranej przez Ciebie formie, z Apple Intelligence na Twoim Macu.
@@ -189,11 +203,12 @@ Band·je jest za darmo. Nagrywanie jest zawsze darmowe i nigdy nie ma limitu.
 
 - **Transkrypcja** jest darmowa dla pierwszych 5 nagrań. Nagranie liczy się raz, gdy skończy się jego pierwsza transkrypcja; ponowna transkrypcja jest darmowa.
 - **Dyktowanie** jest darmowe przez łącznie 15 minut dyktowanego dźwięku. Dyktowanie, które trwa, gdy minuty się skończą, kończy się normalnie. Po 10 minutach Band·je raz informuje, ile darmowych minut zostało; pokazuje to też menu na pasku menu.
+- **[Transkrypcja na żywo](#live)** jest darmowa przez łącznie 15 minut. Liczy się tylko czas, gdy Band·je słyszy dźwięk, nie cisza. Sesja, która trwa, gdy minuty się skończą, trwa do końca.
 - To, co już masz, pozostaje twoje: transkrypcje, streszczenia, udostępnianie i eksport nigdy nie są blokowane. Streszczenia są darmowe dla każdej transkrypcji.
 
 Dwa zakupy, każdy płatny raz, bez subskrypcji:
 
-- **Band·je Bez limitu**: transkrypcja i dyktowanie bez limitu.
+- **Band·je Bez limitu**: transkrypcja, dyktowanie i transkrypcja na żywo bez limitu.
 - **Band·je Dyktowanie**: dyktowanie bez limitu.
 
 Kup je w **Ustawienia… › Zakupy** albo wybierz **Kup Band·je Bez limitu…** w menu Band·je, gdy okno jest otwarte. Po wykorzystaniu darmowych transkrypcji **Transkrybuj** najpierw pokazuje Band·je Bez limitu; automatyczna transkrypcja się nie zaczyna, a nagranie o tym mówi.

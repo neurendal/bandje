@@ -9,6 +9,8 @@ enum Hotkey {
         case record = 1, dictate, dictateReturn, dictateEnter, dictateEscape
         /// Markeer dit moment: registered only while recording (specs/markers.md).
         case mark
+        /// Live transcribe (spec live-transcription 6.2). At the end: the raw values above stay.
+        case live
     }
 
     private struct Handlers {

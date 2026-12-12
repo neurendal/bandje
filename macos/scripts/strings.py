@@ -4,9 +4,9 @@
 Source of truth for Dutch: the `tr("key", "Dutch text", ...)` calls in Sources/ and the usage
 descriptions in Resources/Info.plist. Translations: Resources/Localization/<lang>.lproj/.
 
-The notarized build's private Direct/ folder (absent from the public repo) adds the table Direct:
-`trDirect("key", "Dutch text")` calls in Sources/ (under `#if DIRECT`) and Direct/Sources/, with
-translations in Direct/Localization/<lang>.lproj/Direct.strings. Without Direct/ that table and its
+The notarized build (its sources are private) adds the table Direct: `trDirect("key", "Dutch
+text")` calls under `#if DIRECT` and in its own sources, with their own translations. Without
+those sources that table and its
 calls are skipped, so `check` and `extract` see only the public tables.
 
   scripts/strings.py extract           writes nl.lproj from the code (run after changing texts)
@@ -25,7 +25,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOC = os.path.join(ROOT, "Resources", "Localization")
 DIRECT = os.path.join(ROOT, "Direct")
-HAS_DIRECT = os.path.isdir(os.path.join(DIRECT, "Sources", "BandjeDirect"))
+HAS_DIRECT = os.path.isdir(os.path.join(DIRECT, "Sources"))
 DIRECT_LOC = os.path.join(DIRECT, "Localization")
 LANGS = ["nl", "en", "de", "fr", "es", "it", "pt", "pl", "ru", "uk"]
 TABLES = ["Localizable", "InfoPlist"] + (["Direct"] if HAS_DIRECT else [])
@@ -40,9 +40,9 @@ def source_texts():
     """{table: {key: (dutch, context)}} from the code and Info.plist."""
     texts = {table: {} for table in TABLES}
     public = glob.glob(os.path.join(ROOT, "Sources", "Bandje", "*.swift"))
-    # Direct/: the notarized build's private package. Its `tr` reads Localizable.strings too, but
+    # The notarized build's private package. Its `tr` reads Localizable.strings too, but
     # only for keys the public code also uses; its own texts use `trDirect` (table Direct).
-    private = glob.glob(os.path.join(DIRECT, "Sources", "BandjeDirect", "*.swift")) if HAS_DIRECT else []
+    private = glob.glob(os.path.join(DIRECT, "Sources", "*.swift")) if HAS_DIRECT else []
     patterns = [("Localizable", TR)] + ([("Direct", TR_DIRECT)] if HAS_DIRECT else [])
     private_only = {}
     for path in sorted(public) + sorted(private):
@@ -59,9 +59,9 @@ def source_texts():
                         texts[table][key] = (text, name)
                         if table == "Localizable" and path in private:
                             private_only[key] = (name, line_no)
-    # A Localizable key only Direct/ uses would be "unused" in the public repo: use trDirect.
+    # A Localizable key only the notarized build uses would be "unused" in the public repo: use trDirect.
     for key, (name, line_no) in sorted(private_only.items()):
-        sys.exit("%s:%d: key %s is used only in Direct/; use trDirect (table Direct)" % (name, line_no, key))
+        sys.exit("%s:%d: key %s is used only in the notarized build; use trDirect (table Direct)" % (name, line_no, key))
     if HAS_DIRECT:
         both = set(texts["Localizable"]) & set(texts["Direct"])
         if both:

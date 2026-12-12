@@ -11,7 +11,7 @@ struct TranscriberError: LocalizedError {
 
 /// Runs Voz on a recording. Models are loaded only from the local model folder
 /// (`Voz(modelDirectory:)` has no download path). The App Store build never fetches anything; the
-/// notarized build downloads them once into `downloadedModelsDirectory` (`ModelDownloader`, BandjeDirect).
+/// notarized build downloads them once into `downloadedModelsDirectory` (`ModelDownloader`, the notarized build).
 actor Transcriber {
     static let shared = Transcriber()
 
@@ -102,6 +102,19 @@ actor Transcriber {
         }
     }
 
+    /// A live session on the cached `Voz` (one model in memory, spec live-transcription 8.3).
+    /// Throws like `loadVoz` when the models are missing.
+    func liveSession() throws -> LiveTranscriber {
+        var configuration = Voz.LiveConfiguration()
+        configuration.updateInterval = LiveConfig.updateInterval
+        return try loadVoz { _ in }.liveTranscriber(configuration: configuration)
+    }
+
+    /// `liveSession()` for `LiveFeed`.
+    func liveFeedSession() throws -> any LiveSessionProtocol {
+        VozLiveSession(try liveSession())
+    }
+
     /// Loads Voz ahead of use (shortly after launch, and when dictation starts), so dictation and
     /// transcription start without waiting. Costs about 30-60 MB: Core ML maps the weights from disk.
     func preload() {
@@ -110,6 +123,10 @@ actor Transcriber {
 
     /// Dictation: Voz only, nothing on disk. `samples` are mono at `rate`.
     func dictate(_ samples: [Float], rate: Double) async throws -> String {
+        #if DEBUG
+        let use = VozUse.begin("dictation")
+        defer { VozUse.end(use) }
+        #endif
         let voz = try loadVoz { _ in }
         let audio = DictationCapture.resample(samples, from: rate, to: voz.sampleRate)
         guard !DictationCapture.isSilent(audio) else { return "" }
@@ -123,6 +140,10 @@ actor Transcriber {
     /// - Anything else (a voice memo, any mono or foreign file): mode C (5.3), downmix to mono, Who + Voz.
     func transcribe(_ audio: URL, in directory: URL? = nil, ownRecording: Bool = true,
                     status: @escaping @Sendable (Status) -> Void) async throws -> (url: URL, transcript: Transcript) {
+        #if DEBUG
+        let use = VozUse.begin("transcription")
+        defer { VozUse.end(use) }
+        #endif
         let voz = try loadVoz(status: status)
         status(.transcribing(0))
         let (channels, duration) = try Self.readChannels(audio, rate: voz.sampleRate)

@@ -83,12 +83,26 @@ Puoi usare l’abbreviazione in due modi:
 - **Premi brevemente** ⌃⌥⌘D: Band·je ascolta finché non premi Return, o di nuovo ⌃⌥⌘D. Il Return non viene inviato all’app.
 - **Tieni premuto** ⌃⌥⌘D: Band·je ascolta finché tieni premuti i tasti e mette il testo negli Appunti quando li rilasci.
 
-Premi Esc per annullare. Mentre Band·je ascolta, l’icona nella barra dei menu diventa arancione, con il tempo accanto. Una dettatura può durare fino a cinque minuti; negli ultimi 30 secondi il tempo lampeggia.
+Premi Esc per annullare. Mentre Band·je ascolta, l’icona nella barra dei menu diventa arancione, con il tempo accanto. Una dettatura può durare fino a cinque minuti; negli ultimi 30 secondi il tempo lampeggia. Vuoi sentirlo? Attiva **Suono all’avvio e all’arresto** in [Impostazioni](#settings) › Suono: un breve suono quando Band·je inizia ad ascoltare e quando si ferma (non quando annulli).
 
 ### Incollare
 Dopo la dettatura, il testo è negli Appunti e accanto alla cassetta compare per un attimo ⌘V. Premi ⌘V per incollarlo dove si trova il cursore. Il testo resta negli Appunti finché non copi qualcos’altro, quindi puoi anche incollarlo più tardi o in più punti.
 
 Niente di ciò che detti viene salvato.
+
+## Trascrizione dal vivo {#live}
+Vedi in grande ciò che viene detto, mentre viene detto.
+
+La trascrizione dal vivo mostra le parole sullo schermo, in grande, mentre qualcuno parla: un aiuto per le persone con problemi di udito e sorde, e per chi vuole seguire il discorso. Avviene sul tuo Mac, come tutto in Band·je.
+
+- Avviala con **Trascrizione dal vivo** nel menu della barra dei menu, sotto Registra, oppure premi ⌃⌥⌘L. Puoi cambiare la scorciatoia in [Impostazioni](#settings) › Scorciatoie. Preferisci un pulsante? Attiva **Pulsante per la trascrizione dal vivo accanto a Registra** nelle Impostazioni: un pulsante più piccolo a destra del pulsante di registrazione nella finestra.
+- **Non viene conservato nulla.** Senza registrazione, il testo sparisce quando chiudi la vista con ✕. Viene salvata solo una registrazione che avvii tu, e dopo Stop riceve la trascrizione consueta.
+- **Registra anche** (il pulsante rosso) avvia una registrazione mentre il testo dal vivo resta visibile. Durante la registrazione, la cassetta e l’orologio stanno in alto. **Stop** termina la registrazione e il testo dal vivo.
+- Durante una registrazione puoi anche mostrare il testo: fai clic sul fumetto accanto a Stop (o **Mostra testo dal vivo** nel menu) e nascondilo con lo stesso pulsante.
+- **Dimensione del testo** (aA) rende il testo più piccolo o più grande.
+- Non c’è scelta della lingua: Band·je riconosce la lingua da solo. Ne conosce 25; con qualsiasi altra lingua il testo è senza senso.
+- I suoni di dettatura in [Impostazioni](#settings) › Suono si sentono anche all’inizio e alla fine del testo dal vivo.
+- **Gratis:** 15 minuti in totale per dispositivo; conta solo il tempo in cui Band·je sente suono (parlato, ma anche rumore o musica), non il silenzio. Quando restano 5 minuti, Band·je lo dice; quando sono finiti, un messaggio lo comunica dopo la sessione. Band·je Illimitato ([Band·je Illimitato](#purchases)) non ha limiti. Servono i modelli vocali, come per trascrivere.
 
 ## Riassunti {#summaries}
 Band·je può riassumere una conversazione nella forma che scegli, con Apple Intelligence sul tuo Mac.
@@ -189,11 +203,12 @@ Band·je è gratuito. Registrare è sempre gratuito e senza limiti.
 
 - **Trascrivere** è gratuito per le tue prime 5 registrazioni. Una registrazione conta una volta, quando la sua prima trascrizione è finita; trascriverla di nuovo è gratuito.
 - **Dettare** è gratuito per 15 minuti di audio dettato in totale. Una dettatura in corso quando i minuti finiscono termina normalmente. Dopo 10 minuti Band·je ti dice una volta quanti minuti gratuiti restano; lo mostra anche il menu nella barra dei menu.
+- **[La trascrizione dal vivo](#live)** è gratuita per 15 minuti in totale. Conta solo il tempo in cui Band·je sente suono, non il silenzio. Una sessione in corso quando i minuti finiscono continua fino alla fine.
 - Quello che hai già resta tuo: trascrizioni, riassunti, condivisione ed esportazione non vengono mai bloccati. I riassunti sono gratuiti su ogni trascrizione.
 
 Due acquisti, ognuno pagato una volta sola, nessun abbonamento:
 
-- **Band·je Illimitato**: trascrizione e dettatura senza limiti.
+- **Band·je Illimitato**: trascrizione, dettatura e trascrizione dal vivo senza limiti.
 - **Band·je Dettatura**: dettatura senza limiti.
 
 Acquistali in **Impostazioni… › Acquisti**, oppure scegli **Acquista Band·je Illimitato…** nel menu Band·je mentre la finestra è aperta. Finite le trascrizioni gratuite, **Trascrivi** mostra prima Band·je Illimitato; una trascrizione automatica non parte, e la registrazione lo dice.

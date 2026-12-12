@@ -3,7 +3,7 @@ import BandjeKit
 import Foundation
 import Observation
 
-// The app's one player (BandjeKit's PlayerModel, ../specs/player.md) and how Mac recordings map
+// The app's one player (BandjeKit's PlayerModel, specs/player.md) and how Mac recordings map
 // onto it. Rule numbers P1 to P16 are the spec's (section 4).
 
 extension Recording {

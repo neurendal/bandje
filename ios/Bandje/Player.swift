@@ -3,7 +3,7 @@ import BandjeKit
 import Foundation
 import MediaPlayer
 
-// The app's one player (BandjeKit's PlayerModel, ../specs/player.md) and how recordings map onto
+// The app's one player (BandjeKit's PlayerModel, specs/player.md) and how recordings map onto
 // it. Rule numbers P1 to P16 are the spec's (section 4). Only the recording on screen plays:
 // leaving it stops playback and keeps its position (P1, spec section 9).
 
